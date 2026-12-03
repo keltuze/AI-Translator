@@ -47,6 +47,11 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        try
+        {
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        }
+        catch { }
         Log($"=== Main started with args: [{string.Join(", ", args)}] ===");
 
         bool isOnlyInstance;
