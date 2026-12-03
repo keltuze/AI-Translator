@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
@@ -28,7 +29,7 @@ public partial class Form1 : Form
 
     private const string ModelFilename = SmartModelFilename;
     private const long ExpectedModelBytes = SmartModelBytes;
-    public const string AppVersion = "v1.1.3";
+    public const string AppVersion = "v1.1.8";
     public const string GitHubRepo = "keltuze/AI-Translator";
 
     private readonly string _baseDir;
@@ -63,6 +64,9 @@ public partial class Form1 : Form
     private Label _lblDiscordStatus = null!;
     private Button _btnInstallDiscord = null!;
     private Button _btnUninstallDiscord = null!;
+    private ComboBox _cbDiscordProfile = null!;
+    private Button _btnSwitchDiscord = null!;
+    private bool _isRefreshingDiscordProfiles = false;
     private Label _lblGoogleHint = null!;
     private Label _lblModelTitle = null!;
     private Label _lblModelStatus = null!;
@@ -92,7 +96,7 @@ public partial class Form1 : Form
 
     // Quick Translate Side Panel
     private bool _isSidePanelOpen = false;
-    private const int BaseFormWidth = 780;
+    private const int BaseFormWidth = 800;
     private const int SidePanelWidth = 380;
     private int _savedFormLeft = -1;
     private CancellationTokenSource? _quickTransCancelSource;
@@ -108,14 +112,19 @@ public partial class Form1 : Form
     private Button _btnSideTranslate = null!;
     private Button _btnAutoTranslate = null!;
     private bool _isAutoTranslateEnabled = false;
+    private Button _btnWarhammerMode = null!;
+    private bool _isWarhammerModeEnabled = false;
     private string _lastTranslatedText = "";
     private System.Windows.Forms.Timer? _autoTranslateDebounceTimer;
     private Label _lblSideStatus = null!;
     private Label _lblTargetLang = null!;
     private ComboBox _cbTargetLanguage = null!;
     private Button _btnSwapLanguages = null!;
+    private Button _btnToggleOutputMode = null!;
     private Button _btnSideCopy = null!;
     private TextBox _txtSideOutput = null!;
+    private PictureBox _picSideOutput = null!;
+    private Bitmap? _lastTranslatedImage;
     private Label _lblSideHint = null!;
 
     public Form1()
@@ -181,21 +190,7 @@ public partial class Form1 : Form
         // Autostart check
         _cbAutostart.Checked = IsAutostartEnabled();
 
-        // Background check for updates from GitHub
-        Task.Run(async () =>
-        {
-            await Task.Delay(2500);
-            try
-            {
-                if (!IsDisposed)
-                {
-                    BeginInvoke(new Action(() => CheckForUpdates(isManualClick: false)));
-                }
-            }
-            catch { }
-        });
-
-        // Check command line arguments for starting minimized
+// Check command line arguments for starting minimized
         string[] args = Environment.GetCommandLineArgs();
         foreach (var a in args)
         {
@@ -238,6 +233,9 @@ public partial class Form1 : Form
         }
 
         _healthTimer.Stop();
+        _notificationTimer.Stop();
+        _autoTranslateDebounceTimer?.Stop();
+        _autoTranslateDebounceTimer?.Dispose();
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         base.OnFormClosing(e);
@@ -307,8 +305,14 @@ public partial class Form1 : Form
     private void FullExit()
     {
         _isExiting = true;
-        _updateCts?.Cancel();
-        _curlDownloadProcess?.Kill();
+        try { _updateCts?.Cancel(); } catch { }
+        try { _downloadCts?.Cancel(); } catch { }
+        try
+        {
+            if (_curlDownloadProcess != null && !_curlDownloadProcess.HasExited)
+                _curlDownloadProcess.Kill();
+        }
+        catch { }
         Close();
         Application.Exit();
     }
@@ -380,8 +384,8 @@ public partial class Form1 : Form
     private void BuildModernUi()
     {
         Text = "AI Translator Control Center";
-        Size = new Size(780, 765);
-        MinimumSize = new Size(760, 740);
+        Size = new Size(800, 775);
+        MinimumSize = new Size(780, 740);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(28, 29, 33);
         ForeColor = Color.White;
@@ -399,7 +403,7 @@ public partial class Form1 : Form
         };
         mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));  // Header
         mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 90));  // Server control
-        mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 114)); // Discord card
+        mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 126)); // Discord card
         mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 135)); // Model card
         mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 160)); // Usage memo
         mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 108)); // Bottom bar
@@ -421,8 +425,8 @@ public partial class Form1 : Form
         // Language Buttons: [ RU ] [ EN ] [ CN ]
         var pnlLang = new FlowLayoutPanel
         {
-            Location = new Point(160, 8),
-            Size = new Size(138, 32),
+            Location = new Point(148, 8),
+            Size = new Size(125, 30),
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             Margin = Padding.Empty,
@@ -444,13 +448,13 @@ public partial class Form1 : Form
 
         _btnCheckUpdate = new Button
         {
-            Text = $"⚡ {AppVersion}",
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            Text = "🔍 Проверить обновления",
+            Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
             BackColor = Color.FromArgb(55, 60, 68),
             ForeColor = Color.FromArgb(220, 225, 235),
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(122, 28),
-            Location = new Point(305, 6),
+            Size = new Size(165, 28),
+            Location = new Point(280, 6),
             Cursor = Cursors.Hand
         };
         _btnCheckUpdate.FlatAppearance.BorderSize = 0;
@@ -458,8 +462,8 @@ public partial class Form1 : Form
 
         _pbAppUpdate = new ProgressBar
         {
-            Location = new Point(305, 36),
-            Size = new Size(122, 4),
+            Location = new Point(280, 36),
+            Size = new Size(165, 4),
             Style = ProgressBarStyle.Continuous,
             Visible = false
         };
@@ -471,8 +475,8 @@ public partial class Form1 : Form
             BackColor = Color.FromArgb(55, 60, 68),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(155, 28),
-            Location = new Point(434, 6),
+            Size = new Size(150, 28),
+            Location = new Point(454, 6),
             Cursor = Cursors.Hand
         };
         _btnToggleSidePanel.FlatAppearance.BorderSize = 0;
@@ -537,54 +541,89 @@ public partial class Form1 : Form
         _lblDiscordStatus = new Label
         {
             Text = "Проверка статуса...",
-            Font = new Font("Segoe UI", 9.2f),
+            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
             ForeColor = Color.FromArgb(219, 222, 225),
             Location = new Point(14, 34),
-            Size = new Size(335, 40)
+            Size = new Size(730, 20),
+            AutoEllipsis = true
         };
+
+        _cbDiscordProfile = new ComboBox
+        {
+            Location = new Point(14, 58),
+            Size = new Size(330, 24),
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor = Color.FromArgb(50, 54, 60),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.8f),
+            Visible = false
+        };
+        _cbDiscordProfile.SelectedIndexChanged += (s, e) => UpdateDiscordButtonStates();
+
+        _btnSwitchDiscord = new Button
+        {
+            Text = "Переключить",
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            BackColor = Color.FromArgb(55, 60, 68),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Size = new Size(100, 28),
+            Location = new Point(350, 58),
+            Cursor = Cursors.Hand,
+            Visible = false
+        };
+        _btnSwitchDiscord.FlatAppearance.BorderSize = 0;
+        _btnSwitchDiscord.Click += (s, e) => SwitchToSelectedDiscordProfile();
+
         _btnInstallDiscord = new Button
         {
             Text = "🚀 Установить в Discord (1 клик)",
-            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
             BackColor = Color.FromArgb(88, 101, 242), // Discord Blurple
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(198, 42),
-            Location = new Point(365, 18),
+            Size = new Size(160, 28),
+            Location = new Point(456, 58),
             Cursor = Cursors.Hand
         };
         _btnInstallDiscord.FlatAppearance.BorderSize = 0;
-        _btnInstallDiscord.Click += (s, e) => InstallDiscordPlugin();
+        _btnInstallDiscord.Click += (s, e) => CheckOrInstallDiscord();
 
         _btnUninstallDiscord = new Button
         {
-            Text = "🗑️ Убрать плагин",
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Text = "🗑️ Удалить",
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
             BackColor = Color.FromArgb(218, 55, 60), // Discord Danger Red #DA373C
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(130, 42),
-            Location = new Point(575, 18),
+            Size = new Size(110, 28),
+            Location = new Point(622, 58),
             Cursor = Cursors.Hand,
             Visible = false
         };
         _btnUninstallDiscord.FlatAppearance.BorderSize = 0;
-        _btnUninstallDiscord.Click += (s, e) => UninstallDiscordPlugin();
+        _btnUninstallDiscord.Click += (s, e) => DeleteSelectedDiscordProfile();
 
         _lblGoogleHint = new Label
         {
             Text = "💡 Для Google Translate: достаточно нажать только эту кнопку! Сервер и нейросеть можно не качать.",
             Font = new Font("Segoe UI", 8.4f),
             ForeColor = Color.FromArgb(160, 165, 175),
-            Location = new Point(14, 82),
-            Size = new Size(690, 20)
+            Location = new Point(14, 92),
+            Size = new Size(720, 20),
+            AutoEllipsis = true
         };
 
         pnlDiscord.Controls.Add(_lblDiscordTitle);
         pnlDiscord.Controls.Add(_lblDiscordStatus);
+        pnlDiscord.Controls.Add(_cbDiscordProfile);
+        pnlDiscord.Controls.Add(_btnSwitchDiscord);
         pnlDiscord.Controls.Add(_btnInstallDiscord);
         pnlDiscord.Controls.Add(_btnUninstallDiscord);
         pnlDiscord.Controls.Add(_lblGoogleHint);
+        _cbDiscordProfile.BringToFront();
+        _btnSwitchDiscord.BringToFront();
         _btnInstallDiscord.BringToFront();
         _btnUninstallDiscord.BringToFront();
         mainPanel.Controls.Add(pnlDiscord, 0, 2);
@@ -987,10 +1026,10 @@ public partial class Form1 : Form
         {
             Text = text,
             Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
-            Size = new Size(42, 26),
+            Size = new Size(38, 26),
             FlatStyle = FlatStyle.Flat,
             Cursor = Cursors.Hand,
-            Margin = new Padding(0, 0, 4, 0)
+            Margin = new Padding(0, 0, 3, 0)
         };
         btn.FlatAppearance.BorderSize = 0;
         return btn;
@@ -1006,39 +1045,21 @@ public partial class Form1 : Form
 
     private void SyncVencordLanguage()
     {
+        // Only touch the Translate plugin language key. Never overwrite dist or
+        // renderer.js: that is what used to wipe third-party Vencord plugins.
         try
         {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string settingsJson = Path.Combine(appData, "Vencord", "settings", "settings.json");
-            if (File.Exists(settingsJson))
+            foreach (string dir in new[] { VencordProfiles.UserDir, VencordProfiles.AiDir })
             {
+                string settingsJson = Path.Combine(dir, "settings", "settings.json");
+                if (!File.Exists(settingsJson))
+                    continue;
+
                 var root = JsonNode.Parse(File.ReadAllText(settingsJson))?.AsObject();
                 if (root != null && root["plugins"] is JsonObject plugins && plugins["Translate"] is JsonObject tr)
                 {
                     tr["uiLanguage"] = _currentLang;
                     File.WriteAllText(settingsJson, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-                }
-            }
-
-            // Keep Vencord renderer.js synchronized with the latest built-in version
-            string vcDist = Path.Combine(appData, "Vencord", "dist");
-            if (Directory.Exists(vcDist))
-            {
-                var asm = Assembly.GetExecutingAssembly();
-                using var stream = asm.GetManifestResourceStream("control_center.vencord.zip");
-                if (stream != null)
-                {
-                    using var archive = new ZipArchive(stream);
-                    var entry = archive.GetEntry("dist/renderer.js");
-                    if (entry != null)
-                    {
-                        string targetRenderer = Path.Combine(vcDist, "renderer.js");
-                        var fi = new FileInfo(targetRenderer);
-                        if (!fi.Exists || fi.Length != entry.Length)
-                        {
-                            entry.ExtractToFile(targetRenderer, true);
-                        }
-                    }
                 }
             }
         }
@@ -1057,9 +1078,7 @@ public partial class Form1 : Form
 
         if (_btnCheckUpdate != null && !_isUpdatingApp && !_btnCheckUpdate.Text.Contains("!"))
         {
-            _btnCheckUpdate.Text = ru ? $"⚡ Обновить ({AppVersion})" :
-                                   zh ? $"⚡ 检查更新 ({AppVersion})" :
-                                        $"⚡ Update ({AppVersion})";
+            _btnCheckUpdate.Text = ru ? "🔍 Проверить обновления" : zh ? "🔍 检查更新" : "🔍 Check for Updates";
         }
 
         // Header status
@@ -1088,9 +1107,8 @@ public partial class Form1 : Form
                                zh ? "1. Discord 整合 (Vencord 插件)" :
                                     "1. Discord Integration (Vencord Plugin)";
 
-        _lblGoogleHint.Text = ru ? "💡 Для Google Translate: достаточно нажать только эту кнопку! Сервер и нейросеть можно не качать." :
-                             zh ? "💡 谷歌翻译模式：仅需点击此安装按钮！无需下载模型或启动本地服务器。" :
-                                  "💡 For Google Translate: just click this install button! No need to download the model or run the server.";
+        _btnSwitchDiscord.Text = ru ? "Переключить" : zh ? "切换" : "Switch";
+        _btnUninstallDiscord.Text = ru ? "🗑️ Удалить" : zh ? "🗑️ 删除" : "🗑️ Delete";
 
         UpdateDiscordStatus();
 
@@ -1318,6 +1336,14 @@ public partial class Form1 : Form
             return;
         }
 
+        if (Process.GetProcessesByName("llama-server").Length > 0)
+        {
+            ShowNotification(_currentLang == "zh" ? "本地 AI 服务已在运行或正在加载中..." :
+                             _currentLang == "en" ? "Server is already starting or running..." :
+                                                    "Сервер уже запускается или активен...");
+            return;
+        }
+
         try
         {
             var psi = new ProcessStartInfo
@@ -1331,14 +1357,17 @@ public partial class Form1 : Form
                 RedirectStandardError = true
             };
 
-            var proc = new Process { StartInfo = psi };
+            var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             proc.OutputDataReceived += (s, e) => AppendLog(e.Data);
             proc.ErrorDataReceived += (s, e) => AppendLog(e.Data);
+            proc.Exited += (s, e) => { try { proc.Dispose(); } catch { } };
             proc.Start();
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
 
-            ShowNotification("Запуск сервера в видеопамять (GPU / Vulkan)...");
+            ShowNotification(_currentLang == "zh" ? "正在将模型加载到显存 (GPU / Vulkan)..." :
+                             _currentLang == "en" ? "Loading model into VRAM (GPU / Vulkan)..." :
+                                                    "Запуск сервера в видеопамять (GPU / Vulkan)...");
         }
         catch (Exception ex)
         {
@@ -1381,14 +1410,104 @@ public partial class Form1 : Form
         catch { }
     }
 
+    private sealed class DiscordProfileItem
+    {
+        public string Id { get; init; } = "";
+        public string Text { get; init; } = "";
+        public override string ToString() => Text;
+    }
+
     private void UpdateDiscordStatus()
     {
-        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (_lblDiscordStatus == null || _cbDiscordProfile == null)
+            return;
 
-        string discordDir = Path.Combine(localAppData, "Discord");
-        bool discordExists = Directory.Exists(discordDir);
         bool ru = _currentLang == "ru";
         bool zh = _currentLang == "zh";
+
+        string discordDir = GetDiscordDir();
+        bool discordExists = Directory.Exists(discordDir);
+        bool ourLoader = discordExists && IsDiscordPatched(discordDir);
+
+        bool otherLoader = false;
+        if (discordExists && !ourLoader)
+        {
+            try
+            {
+                string? latestAsar = GetLatestAppAsar(discordDir);
+                if (latestAsar != null)
+                {
+                    long length = new FileInfo(latestAsar).Length;
+                    otherLoader = length > 0 && length < 10_000;
+                }
+            }
+            catch { }
+        }
+
+        var profiles = VencordProfiles.Scan();
+        VencordProfiles.NormalizeActive();
+        string active = VencordProfiles.GetActive();
+
+        _isRefreshingDiscordProfiles = true;
+        try
+        {
+            _cbDiscordProfile.Items.Clear();
+            foreach (var profile in profiles)
+            {
+                _cbDiscordProfile.Items.Add(new DiscordProfileItem
+                {
+                    Id = profile.Id,
+                    Text = FormatDiscordProfileItem(profile)
+                });
+            }
+
+            int activeIndex = -1;
+            for (int i = 0; i < _cbDiscordProfile.Items.Count; i++)
+            {
+                if (_cbDiscordProfile.Items[i] is DiscordProfileItem item && item.Id == active)
+                {
+                    activeIndex = i;
+                    break;
+                }
+            }
+
+            if (activeIndex >= 0)
+                _cbDiscordProfile.SelectedIndex = activeIndex;
+            else if (_cbDiscordProfile.Items.Count > 0)
+                _cbDiscordProfile.SelectedIndex = 0;
+        }
+        finally
+        {
+            _isRefreshingDiscordProfiles = false;
+        }
+
+        bool hasAi = profiles.Any(p => p.Id == VencordProfiles.AiId);
+        bool aiUsable = VencordProfiles.AiUsable;
+        _cbDiscordProfile.Visible = profiles.Count >= 2;
+        _btnSwitchDiscord.Visible = profiles.Count >= 2;
+        _btnUninstallDiscord.Visible = hasAi;
+        _btnInstallDiscord.Enabled = discordExists;
+        _btnUninstallDiscord.Enabled = hasAi;
+
+        // With two profiles the first row is: profile list + Switch + actions.
+        // With one profile there is nothing to switch, so left-align the actions
+        // instead of leaving a large empty gap.
+        if (profiles.Count >= 2)
+        {
+            _btnInstallDiscord.Location = new Point(456, 58);
+            _btnInstallDiscord.Size = new Size(175, 28);
+            _btnUninstallDiscord.Location = new Point(637, 58);
+        }
+        else
+        {
+            _btnInstallDiscord.Location = new Point(14, 58);
+            _btnInstallDiscord.Size = new Size(200, 28);
+            _btnUninstallDiscord.Location = new Point(222, 58);
+        }
+
+        string action = aiUsable
+            ? (ru ? "«Проверить плагин»" : zh ? "“检查插件”" : "\"Check Plugin\"")
+            : (ru ? "«Установить в Discord»" : zh ? "“安装至 Discord”" : "\"Install in Discord\"");
 
         if (!discordExists)
         {
@@ -1396,77 +1515,122 @@ public partial class Form1 : Form
                                     zh ? "🔴 未在 LocalAppData 找到 Discord。请先安装官方 Discord。" :
                                          "🔴 Discord not found in LocalAppData. Please install official Discord first.";
             _lblDiscordStatus.ForeColor = Color.FromArgb(239, 68, 68);
-            _btnInstallDiscord.Enabled = false;
-            _btnUninstallDiscord.Visible = false;
-            _btnInstallDiscord.Size = new Size(340, 42);
-            _btnInstallDiscord.Location = new Point(365, 18);
-            return;
         }
-
-        _btnInstallDiscord.Enabled = true;
-        bool isPatched = IsDiscordPatched(localAppData);
-
-        if (isPatched)
-        {
-            _lblDiscordStatus.Text = ru ? "🟢 Переводчик Vencord установлен и готов к работе в Discord!" :
-                                    zh ? "🟢 Vencord 翻译插件已安装并在 Discord 中就绪！" :
-                                         "🟢 Vencord translator installed and ready in Discord!";
-            _lblDiscordStatus.ForeColor = Color.FromArgb(34, 197, 94);
-
-            _btnInstallDiscord.Text = ru ? "🔄 Обновить плагин" :
-                                     zh ? "🔄 更新插件" :
-                                          "🔄 Update Plugin";
-            _btnInstallDiscord.Size = new Size(198, 42);
-            _btnInstallDiscord.Location = new Point(365, 18);
-
-            _btnUninstallDiscord.Text = ru ? "🗑️ Убрать плагин" :
-                                       zh ? "🗑️ 卸载插件" :
-                                            "🗑️ Remove Plugin";
-            _btnUninstallDiscord.Size = new Size(130, 42);
-            _btnUninstallDiscord.Location = new Point(575, 18);
-            _btnUninstallDiscord.Visible = true;
-            _btnUninstallDiscord.Enabled = true;
-        }
-        else
+        else if (profiles.Count == 0)
         {
             _lblDiscordStatus.Text = ru ? "⚪ Плагин не установлен (обычный чистый Discord)." :
                                     zh ? "⚪ 插件未安装 (官方原版 Discord)。" :
                                          "⚪ Plugin not installed (vanilla Discord).";
             _lblDiscordStatus.ForeColor = Color.FromArgb(156, 163, 175);
-
-            _btnInstallDiscord.Text = ru ? "🚀 Установить в Discord (1 клик)" :
-                                     zh ? "🚀 安装至 Discord (一键)" :
-                                          "🚀 Install in Discord (1 Click)";
-            _btnInstallDiscord.Size = new Size(340, 42);
-            _btnInstallDiscord.Location = new Point(365, 18);
-
-            _btnUninstallDiscord.Visible = false;
-            _btnUninstallDiscord.Enabled = false;
         }
+        else if (!ourLoader)
+        {
+            if (otherLoader && aiUsable)
+            {
+                _lblDiscordStatus.Text = ru ? $"🟡 Vencord подключён напрямую. Нажмите {action}, чтобы включить переключение профилей." :
+                                        zh ? $"🟡 Vencord 已直接连接。点击{action}以启用配置切换。" :
+                                             $"🟡 Vencord is connected directly. Click {action} to enable profile switching.";
+            }
+            else if (otherLoader)
+            {
+                _lblDiscordStatus.Text = ru ? $"🟡 Ваш Vencord подключён. Нажмите {action}, чтобы добавить переводчик." :
+                                        zh ? $"🟡 您的 Vencord 已连接。点击{action}以添加翻译器。" :
+                                             $"🟡 Your Vencord is connected. Click {action} to add the translator.";
+            }
+            else
+            {
+                _lblDiscordStatus.Text = ru ? $"🟠 Discord не подключён. Нажмите {action}." :
+                                        zh ? $"🟠 Discord 未接入。请点击{action}。" :
+                                             $"🟠 Discord is not connected. Click {action}.";
+            }
+            _lblDiscordStatus.ForeColor = Color.FromArgb(249, 115, 22);
+        }
+        else if (active == VencordProfiles.AiId)
+        {
+            _lblDiscordStatus.Text = ru ? "🟢 Активен: Translate AI (переводчик включён)." :
+                                    zh ? "🟢 当前: Translate AI (翻译已启用)。" :
+                                         "🟢 Active: Translate AI (translator is ON).";
+            _lblDiscordStatus.ForeColor = Color.FromArgb(34, 197, 94);
+        }
+        else if (active == VencordProfiles.UserId)
+        {
+            _lblDiscordStatus.Text = ru ? "🟡 Активен: Текущий Vencord (переводчик выключен)." :
+                                    zh ? "🟡 当前: 现有 Vencord (翻译未启用)。" :
+                                         "🟡 Active: Current Vencord (translator is OFF).";
+            _lblDiscordStatus.ForeColor = Color.FromArgb(250, 204, 21);
+        }
+        else
+        {
+            _lblDiscordStatus.Text = ru ? $"🟠 Профиль не выбран — нажмите {action}." :
+                                    zh ? $"🟠 未选择配置 — 请点击{action}。" :
+                                         $"🟠 No profile selected — click {action}.";
+            _lblDiscordStatus.ForeColor = Color.FromArgb(249, 115, 22);
+        }
+
+        _btnInstallDiscord.Text = aiUsable
+            ? (ru ? "🔄 Проверить плагин" : zh ? "🔄 检查插件" : "🔄 Check Plugin")
+            : (ru ? "🚀 Установить в Discord" : zh ? "🚀 安装至 Discord" : "🚀 Install in Discord");
+
+        _lblGoogleHint.Text = aiUsable
+            ? (ru ? "💡 Профили не смешиваются: ваш Vencord, плагины и темы сохраняются. Переключение — в любой момент." :
+               zh ? "💡 配置相互独立: 您的 Vencord、插件和主题都会保留。可随时切换。" :
+                    "💡 Profiles are isolated: your Vencord, plugins and themes stay intact. Switch anytime.")
+            : (ru ? "💡 Для Google Translate: достаточно нажать только эту кнопку! Сервер и нейросеть можно не качать." :
+               zh ? "💡 谷歌翻译模式：仅需点击此安装按钮！无需下载模型或启动本地服务器。" :
+                    "💡 For Google Translate: just click this install button! No need to download the model or run the server.");
+
+        UpdateDiscordButtonStates();
     }
 
-    private bool IsDiscordPatched(string localAppData)
+    private string FormatDiscordProfileItem(VencordProfileInfo profile)
+    {
+        string name;
+        if (profile.Id == VencordProfiles.AiId)
+            name = "Translate AI";
+        else
+            name = _currentLang == "zh" ? "当前 Vencord" :
+                   _currentLang == "en" ? "Current Vencord" :
+                                          "Текущий Vencord";
+
+        return $"{name} — {profile.CreatedAt:dd.MM.yyyy}";
+    }
+
+    private string GetSelectedDiscordProfileId()
+    {
+        if (_cbDiscordProfile?.SelectedItem is DiscordProfileItem item)
+            return item.Id;
+
+        string active = VencordProfiles.GetActive();
+        if (!string.IsNullOrEmpty(active))
+            return active;
+
+        if (VencordProfiles.AiUsable) return VencordProfiles.AiId;
+        if (VencordProfiles.UserUsable) return VencordProfiles.UserId;
+        return "";
+    }
+
+    private void UpdateDiscordButtonStates()
+    {
+        if (_isRefreshingDiscordProfiles || _btnSwitchDiscord == null)
+            return;
+
+        string selected = GetSelectedDiscordProfileId();
+        string active = VencordProfiles.GetActive();
+
+        _btnSwitchDiscord.Enabled = !string.IsNullOrEmpty(selected) && selected != active;
+        // Keep Delete clickable for every selection so the user gets an explicit
+        // explanation when the protected "Current Vencord" profile is selected.
+        _btnUninstallDiscord.Enabled = !string.IsNullOrEmpty(selected);
+    }
+
+    private bool IsDiscordPatched(string discordLocal)
     {
         try
         {
-            string discordLocal = Path.Combine(localAppData, "Discord");
             if (!Directory.Exists(discordLocal)) return false;
 
-            var appDirs = Directory.GetDirectories(discordLocal, "app-*");
-            if (appDirs.Length == 0) return false;
-            Array.Sort(appDirs);
-            string latestApp = appDirs[^1];
-
-            string appAsar = Path.Combine(latestApp, "resources", "app.asar");
-            string backupAsar = Path.Combine(latestApp, "resources", "_app.asar");
-
-            if (File.Exists(appAsar) && File.Exists(backupAsar))
-            {
-                var fiApp = new FileInfo(appAsar);
-                var fiBackup = new FileInfo(backupAsar);
-                return fiApp.Length < 10000 && fiBackup.Length > 100000;
-            }
-            return false;
+            string? latestAsar = GetLatestAppAsar(discordLocal);
+            return latestAsar != null && IsOurProfileLoader(latestAsar);
         }
         catch
         {
@@ -1474,10 +1638,111 @@ public partial class Form1 : Form
         }
     }
 
-    private static byte[] BuildVencordAsar(string patcherPath)
+    private static string? GetLatestAppAsar(string discordLocal)
     {
-        string escapedPath = patcherPath.Replace("\\", "\\\\");
-        byte[] indexJs = System.Text.Encoding.UTF8.GetBytes($"require(\"{escapedPath}\")");
+        try
+        {
+            var appDirs = Directory.GetDirectories(discordLocal, "app-*");
+            if (appDirs.Length == 0) return null;
+            Array.Sort(appDirs);
+            string asar = Path.Combine(appDirs[^1], "resources", "app.asar");
+            return File.Exists(asar) ? asar : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A Vencord bootstrap is tiny, but so is ours. Only our own loader reads
+    /// active.json and points Vencord at the selected profile, so status must
+    /// look for its marker instead of guessing by file size.
+    /// </summary>
+    private static bool IsOurProfileLoader(string appAsar)
+    {
+        try
+        {
+            var fi = new FileInfo(appAsar);
+            if (fi.Length > 20_000)
+                return false;
+
+            byte[] bytes = File.ReadAllBytes(appAsar);
+            string text = Encoding.UTF8.GetString(bytes);
+            return text.Contains("Vencord.profiles", StringComparison.Ordinal) &&
+                   text.Contains("active.json", StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static byte[] BuildProfileLoaderAsar()
+    {
+        // The loader is intentionally tiny and stable: it never needs rewriting
+        // when the user switches profiles. It reads active.json, points Vencord
+        // at the right data directory and requires the matching patcher.
+        const string loaderJs = """
+(() => {
+    const fs = require("fs");
+    const path = require("path");
+    const appData = process.env.APPDATA || require("electron").app.getPath("appData");
+    const root = path.join(appData, "Vencord.profiles");
+    const userDir = path.join(appData, "Vencord");
+    const aiDir = path.join(root, "ai");
+
+    const log = (msg) => {
+        try { fs.appendFileSync(path.join(root, "loader.log"), new Date().toISOString() + " " + msg + "\n"); } catch (e) { }
+    };
+
+    let active = "";
+    try {
+        const cfg = JSON.parse(fs.readFileSync(path.join(root, "active.json"), "utf8"));
+        active = (cfg && cfg.profile) || "";
+    } catch (e) { }
+
+    if (active === "none") return;
+
+    let touchedEnv = false;
+    const load = (dir, useProfileDataDir) => {
+        const patcher = path.join(dir, "dist", "patcher.js");
+        if (!fs.existsSync(patcher)) return false;
+
+        if (useProfileDataDir) {
+            process.env.VENCORD_USER_DATA_DIR = dir;
+            touchedEnv = true;
+        } else if (touchedEnv) {
+            try { delete process.env.VENCORD_USER_DATA_DIR; } catch (e) { }
+        }
+
+        try {
+            require(patcher);
+            return true;
+        } catch (e) {
+            log("Failed to load " + patcher + ": " + ((e && e.stack) || e));
+            return false;
+        }
+    };
+
+    if (active === "ai") {
+        if (load(aiDir, true)) return;
+        load(userDir, false);
+        return;
+    }
+
+    if (active === "user") {
+        if (load(userDir, false)) return;
+        load(aiDir, true);
+        return;
+    }
+
+    if (load(userDir, false)) return;
+    load(aiDir, true);
+})();
+""";
+
+        byte[] indexJs = System.Text.Encoding.UTF8.GetBytes(loaderJs);
         byte[] pkgJson = System.Text.Encoding.UTF8.GetBytes("{\n\t\"name\": \"discord\",\n\t\"main\": \"index.js\"\n}");
 
         string headerJson = $"{{\"files\":{{\"index.js\":{{\"size\":{indexJs.Length},\"offset\":\"0\"}},\"package.json\":{{\"size\":{pkgJson.Length},\"offset\":\"{indexJs.Length}\"}}}}}}";
@@ -1497,194 +1762,767 @@ public partial class Form1 : Form
         return ms.ToArray();
     }
 
-    private void InstallDiscordPlugin()
-    {
-        try
-        {
-            // 1. Kill Discord
-            var psi = new ProcessStartInfo
-            {
-                FileName = "taskkill",
-                Arguments = "/F /IM Discord.exe",
-                CreateNoWindow = true,
-                UseShellExecute = false
-            };
-            using var p = Process.Start(psi);
-            p?.WaitForExit(1000);
-            Thread.Sleep(500);
-
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-
-            string targetVencord = Path.Combine(appData, "Vencord");
-
-            // Copy Vencord files (from embedded resource or disk fallback)
-            var asm = Assembly.GetExecutingAssembly();
-            using (var stream = asm.GetManifestResourceStream("control_center.vencord.zip"))
-            {
-                if (stream != null)
-                {
-                    using var archive = new ZipArchive(stream);
-                    archive.ExtractToDirectory(targetVencord, true);
-                }
-                else
-                {
-                    string srcVencord = Path.Combine(_baseDir, "Vencord_Preconfigured");
-                    if (Directory.Exists(srcVencord))
-                        CopyDirectory(srcVencord, targetVencord);
-                }
-            }
-
-            // Patch Discord using official Vencord ASAR injector
-            string discordLocal = Path.Combine(localAppData, "Discord");
-            if (Directory.Exists(discordLocal))
-            {
-                string patcherPath = Path.Combine(targetVencord, "dist", "patcher.js");
-                byte[] vencordAsar = BuildVencordAsar(patcherPath);
-
-                var appDirs = Directory.GetDirectories(discordLocal, "app-*");
-                Array.Sort(appDirs);
-                foreach (string targetApp in appDirs)
-                {
-                    string resources = Path.Combine(targetApp, "resources");
-                    if (!Directory.Exists(resources)) continue;
-
-                    string appAsar = Path.Combine(resources, "app.asar");
-                    string backupAsar = Path.Combine(resources, "_app.asar");
-                    string appFolder = Path.Combine(resources, "app");
-
-                    // Clean up any legacy resources\app folder
-                    if (Directory.Exists(appFolder))
-                    {
-                        try { Directory.Delete(appFolder, true); } catch { }
-                    }
-
-                    // Ensure original Discord is backed up to _app.asar
-                    if (File.Exists(appAsar) && !File.Exists(backupAsar))
-                    {
-                        File.Move(appAsar, backupAsar);
-                    }
-                    else if (File.Exists(appAsar) && File.Exists(backupAsar))
-                    {
-                        var fiApp = new FileInfo(appAsar);
-                        if (fiApp.Length > 1000000)
-                        {
-                            File.Delete(backupAsar);
-                            File.Move(appAsar, backupAsar);
-                        }
-                    }
-
-                    // Write official 217-byte Vencord bootstrap ASAR
-                    File.WriteAllBytes(appAsar, vencordAsar);
-                }
-            }
-
-            // Configure Vencord Translate plugin defaults according to _currentLang
-            try
-            {
-                string settingsDir = Path.Combine(targetVencord, "settings");
-                Directory.CreateDirectory(settingsDir);
-                string settingsJson = Path.Combine(settingsDir, "settings.json");
-
-                JsonObject root;
-                if (File.Exists(settingsJson))
-                {
-                    root = JsonNode.Parse(File.ReadAllText(settingsJson))?.AsObject() ?? new JsonObject();
-                }
-                else
-                {
-                    root = new JsonObject();
-                }
-
-                if (!root.ContainsKey("plugins") || root["plugins"] is not JsonObject)
-                    root["plugins"] = new JsonObject();
-                var plugins = root["plugins"]!.AsObject();
-
-                if (!plugins.ContainsKey("Translate") || plugins["Translate"] is not JsonObject)
-                    plugins["Translate"] = new JsonObject();
-                var tr = plugins["Translate"]!.AsObject();
-
-                tr["enabled"] = true;
-                tr["autoTranslateIncoming"] = true;
-                tr["autoTranslate"] = true;
-                tr["service"] = "local_ai";
-
-                if (_currentLang == "en")
-                {
-                    tr["receivedInput"] = "auto";
-                    tr["receivedOutput"] = "en";
-                    tr["sentInput"] = "en";
-                    tr["sentOutput"] = "ru";
-                    tr["uiLanguage"] = "en";
-                }
-                else if (_currentLang == "zh")
-                {
-                    tr["receivedInput"] = "auto";
-                    tr["receivedOutput"] = "zh-CN";
-                    tr["sentInput"] = "zh-CN";
-                    tr["sentOutput"] = "ru";
-                    tr["uiLanguage"] = "zh";
-                }
-                else
-                {
-                    tr["receivedInput"] = "auto";
-                    tr["receivedOutput"] = "ru";
-                    tr["sentInput"] = "ru";
-                    tr["sentOutput"] = "en";
-                    tr["uiLanguage"] = "ru";
-                }
-
-                File.WriteAllText(settingsJson, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-            }
-            catch { }
-
-            UpdateDiscordStatus();
-
-            // Auto-restart Discord
-            string updateExe = Path.Combine(localAppData, "Discord", "Update.exe");
-            if (File.Exists(updateExe))
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = updateExe,
-                    Arguments = "--processStart Discord.exe",
-                    UseShellExecute = true
-                });
-                ShowNotification(_currentLang == "zh" ? "翻译插件已成功集成至 Discord！Discord 已重启。" :
-                                _currentLang == "en" ? "Translator successfully installed to Discord! Discord restarted." :
-                                                     "Переводчик успешно внедрен в Discord! Discord перезапущен.");
-            }
-            else
-            {
-                ShowNotification(_currentLang == "zh" ? "翻译插件已成功集成至 Discord！请启动 Discord。" :
-                                _currentLang == "en" ? "Translator successfully installed! Please start Discord." :
-                                                     "Переводчик успешно внедрен в Discord! Запустите Discord.");
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowNotification($"Ошибка установки: {ex.Message}");
-        }
-    }
-
-    private void UninstallDiscordPlugin()
+    private void CheckOrInstallDiscord()
     {
         bool ru = _currentLang == "ru";
         bool zh = _currentLang == "zh";
 
-        string confirmMsg = ru ? "Вы действительно хотите удалить плагин перевода и вернуть Discord в стандартный чистый вид?" :
-                            zh ? "您确定要卸载翻译插件并将 Discord 恢复为官方原版吗？" :
-                                 "Are you sure you want to remove the translation plugin and restore Discord to vanilla?";
-        string confirmTitle = ru ? "Удаление плагина" :
-                              zh ? "卸载插件" :
-                                   "Remove Plugin";
+        try
+        {
+            if (!Directory.Exists(GetDiscordDir()))
+            {
+                ShowNotification(ru ? "Discord не найден. Сначала установите официальный Discord." :
+                                 zh ? "未找到 Discord，请先安装官方客户端。" :
+                                      "Discord not found. Please install the official client first.");
+                UpdateDiscordStatus();
+                return;
+            }
 
-        var dialogResult = MessageBox.Show(confirmMsg, confirmTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (dialogResult != DialogResult.Yes) return;
+            if (!VencordProfiles.AiUsable)
+            {
+                ShowNotification(ru ? "Создание профиля Translate AI..." :
+                                 zh ? "正在创建 Translate AI 配置..." :
+                                      "Creating the Translate AI profile...");
+
+                KillDiscordAndWait();
+                CreateAiProfile();
+                VencordProfiles.SetActive(VencordProfiles.AiId);
+                EnsureDiscordPatched();
+                UpdateDiscordStatus();
+                StartDiscord();
+
+                ShowNotification(ru ? "✅ Переводчик установлен. Профиль «Мой Vencord» не изменён." :
+                                 zh ? "✅ 翻译插件已安装。您的 Vencord 配置未被修改。" :
+                                      "✅ Translator installed. Your current Vencord profile was not modified.");
+                return;
+            }
+
+            // AI profile exists: this button now means "check, repair, update if needed".
+            VencordProfiles.NormalizeActive();
+            if (VencordProfiles.GetActive() == VencordProfiles.NoneId)
+            {
+                VencordProfiles.SetActive(VencordProfiles.UserUsable
+                    ? VencordProfiles.UserId
+                    : VencordProfiles.AiId);
+            }
+
+            bool versionChanged = VencordProfiles.GetAppVersion(VencordProfiles.AiId) != AppVersion;
+            bool distChanged = !IsAiDistCurrent();
+            bool needsPatch = IsAnyAppUnpatched();
+
+            bool aiActive = VencordProfiles.GetActive() == VencordProfiles.AiId;
+            bool needsKill = needsPatch || (aiActive && (versionChanged || distChanged));
+
+            if (needsKill)
+            {
+                bool wasRunning = false;
+                try { wasRunning = Process.GetProcessesByName("Discord").Length > 0; } catch { }
+
+                KillDiscordAndWait();
+
+                if (versionChanged || distChanged)
+                    UpdateAiProfile();
+                if (needsPatch)
+                    EnsureDiscordPatched();
+
+                UpdateDiscordStatus();
+                if (wasRunning)
+                    StartDiscord();
+            }
+            else
+            {
+                if (versionChanged || distChanged)
+                    UpdateAiProfile();
+
+                UpdateDiscordStatus();
+            }
+
+            var profiles = VencordProfiles.Scan();
+            if (profiles.Count >= 2)
+            {
+                string? chosen = ShowDiscordProfilePicker();
+                string activeNow = VencordProfiles.GetActive();
+                if (chosen != null && chosen != activeNow)
+                {
+                    SwitchToDiscordProfile(chosen);
+                }
+                else
+                {
+                    UpdateDiscordStatus();
+                    ShowNotification(chosen == null
+                        ? (ru ? "Плагин проверен. Профиль не изменён." :
+                           zh ? "插件检查完成。配置未更改。" :
+                                "Plugin checked. Profile unchanged.")
+                        : (ru ? $"Этот профиль уже активен: {ProfileDisplayName(chosen)}" :
+                           zh ? $"该配置已处于活动状态: {ProfileDisplayName(chosen)}" :
+                                $"This profile is already active: {ProfileDisplayName(chosen)}"));
+                }
+            }
+            else
+            {
+                UpdateDiscordStatus();
+                ShowNotification(ru ? "Плагин проверен. Всё на месте." :
+                                 zh ? "插件检查完成，一切正常。" :
+                                      "Plugin checked. Everything is in place.");
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowNotification(ru ? $"Ошибка проверки плагина: {ex.Message}" :
+                             zh ? $"检查插件时出错: {ex.Message}" :
+                                  $"Plugin check failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Shows the two profiles (Current Vencord / Translate AI) with their dates
+    /// so the user can pick one explicitly after pressing "Check Plugin".
+    /// </summary>
+    private string? ShowDiscordProfilePicker()
+    {
+        bool ru = _currentLang == "ru";
+        bool zh = _currentLang == "zh";
+
+        using var dialog = new Form
+        {
+            Text = ru ? "Выбор профиля Vencord" : zh ? "选择 Vencord 配置" : "Choose a Vencord profile",
+            ClientSize = new Size(430, 230),
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ShowInTaskbar = false,
+            BackColor = Color.FromArgb(32, 34, 37),
+            ForeColor = Color.FromArgb(219, 222, 225),
+            Font = new Font("Segoe UI", 9f)
+        };
+
+        var hint = new Label
+        {
+            Text = ru ? "Выберите, какой Vencord должен работать в Discord:" :
+                   zh ? "请选择 Discord 中要使用的 Vencord：" :
+                        "Choose which Vencord Discord should use:",
+            Location = new Point(16, 14),
+            Size = new Size(398, 22)
+        };
+
+        var list = new ListBox
+        {
+            Location = new Point(16, 40),
+            Size = new Size(398, 120),
+            BackColor = Color.FromArgb(44, 47, 51),
+            ForeColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9.4f)
+        };
+
+        foreach (var item in _cbDiscordProfile.Items)
+        {
+            if (item is not DiscordProfileItem raw)
+                continue;
+
+            bool isActive = raw.Id == VencordProfiles.GetActive();
+            list.Items.Add(new DiscordProfileItem
+            {
+                Id = raw.Id,
+                Text = isActive
+                    ? raw.Text + (ru ? "  ✓ активен" : zh ? "  ✓ 当前" : "  ✓ active")
+                    : raw.Text
+            });
+        }
+        string preferred = GetSelectedDiscordProfileId();
+        int preferredIndex = -1;
+        for (int i = 0; i < list.Items.Count; i++)
+        {
+            if (list.Items[i] is DiscordProfileItem d && d.Id == preferred)
+            {
+                preferredIndex = i;
+                break;
+            }
+        }
+        if (preferredIndex < 0 && list.Items.Count > 0)
+            preferredIndex = 0;
+        if (preferredIndex >= 0)
+            list.SelectedIndex = preferredIndex;
+
+        var btnOk = new Button
+        {
+            Text = ru ? "Выбрать" : zh ? "选择" : "Select",
+            DialogResult = DialogResult.OK,
+            Location = new Point(228, 176),
+            Size = new Size(90, 30),
+            BackColor = Color.FromArgb(88, 101, 242),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat
+        };
+        btnOk.FlatAppearance.BorderSize = 0;
+
+        var btnCancel = new Button
+        {
+            Text = ru ? "Отмена" : zh ? "取消" : "Cancel",
+            DialogResult = DialogResult.Cancel,
+            Location = new Point(324, 176),
+            Size = new Size(90, 30),
+            BackColor = Color.FromArgb(55, 60, 68),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat
+        };
+        btnCancel.FlatAppearance.BorderSize = 0;
+
+        dialog.AcceptButton = btnOk;
+        dialog.CancelButton = btnCancel;
+        dialog.Controls.Add(hint);
+        dialog.Controls.Add(list);
+        dialog.Controls.Add(btnOk);
+        dialog.Controls.Add(btnCancel);
+
+        return dialog.ShowDialog(this) == DialogResult.OK
+            ? (list.SelectedItem as DiscordProfileItem)?.Id
+            : null;
+    }
+
+    private void SwitchToSelectedDiscordProfile()
+    {
+        SwitchToDiscordProfile(GetSelectedDiscordProfileId());
+    }
+
+    private void SwitchToDiscordProfile(string id)
+    {
+        bool ru = _currentLang == "ru";
+        bool zh = _currentLang == "zh";
+
+        if (string.IsNullOrEmpty(id) || id == VencordProfiles.NoneId)
+            return;
+
+        if (id == VencordProfiles.AiId && !VencordProfiles.AiUsable)
+        {
+            ShowNotification(ru ? "Профиль Translate AI не найден. Нажмите «Установить»." :
+                             zh ? "未找到 Translate AI 配置。请点击“安装”。" :
+                                  "Translate AI profile not found. Click Install.");
+            return;
+        }
+
+        if (id == VencordProfiles.UserId && !VencordProfiles.UserUsable)
+        {
+            ShowNotification(ru ? "Ваш Vencord не найден или повреждён." :
+                             zh ? "未找到您的 Vencord 或已损坏。" :
+                                  "Your Vencord was not found or is damaged.");
+            return;
+        }
+
+        string active = VencordProfiles.GetActive();
+        if (id == active)
+        {
+            ShowNotification(ru ? "Этот профиль уже активен." :
+                             zh ? "该配置已处于活动状态。" :
+                                  "This profile is already active.");
+            return;
+        }
 
         try
         {
-            // 1. Kill Discord
+            bool wasRunning = false;
+            try { wasRunning = Process.GetProcessesByName("Discord").Length > 0; } catch { }
+
+            KillDiscordAndWait();
+            VencordProfiles.SetActive(id);
+            EnsureDiscordPatched();
+            UpdateDiscordStatus();
+            if (wasRunning)
+                StartDiscord();
+
+            ShowNotification(ru ? $"✅ Активен профиль: {ProfileDisplayName(id)}" :
+                             zh ? $"✅ 当前配置: {ProfileDisplayName(id)}" :
+                                  $"✅ Active profile: {ProfileDisplayName(id)}");
+        }
+        catch (Exception ex)
+        {
+            ShowNotification(ru ? $"Ошибка переключения: {ex.Message}" :
+                             zh ? $"切换失败: {ex.Message}" :
+                                  $"Switch failed: {ex.Message}");
+        }
+    }
+
+    private void DeleteSelectedDiscordProfile()
+    {
+        bool ru = _currentLang == "ru";
+        bool zh = _currentLang == "zh";
+
+        string selected = GetSelectedDiscordProfileId();
+        if (selected == VencordProfiles.UserId)
+        {
+            MessageBox.Show(
+                ru ? "Это ваш собственный Vencord. Удаление отключено, чтобы не потерять плагины и темы." :
+                zh ? "这是您自己的 Vencord。为避免丢失插件和主题，删除已禁用。" :
+                     "This is your own Vencord. Deletion is disabled to protect your plugins and themes.",
+                ru ? "Защита профиля" : zh ? "配置保护" : "Profile protection",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        if (selected != VencordProfiles.AiId)
+            return;
+
+        string name = ProfileDisplayName(VencordProfiles.AiId);
+        string confirm = ru
+            ? $"Вы уверены, что хотите удалить плагин \"{name}\"?\n\nПрофиль будет удалён без возможности восстановления."
+            : zh
+                ? $"您确定要删除插件“{name}”吗？\n\n该配置将被永久删除。"
+                : $"Are you sure you want to delete the \"{name}\" plugin?\n\nThis profile will be deleted permanently.";
+        string title = ru ? "Удаление плагина" : zh ? "删除插件" : "Delete plugin";
+
+        if (MessageBox.Show(confirm, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        bool wasActive = VencordProfiles.GetActive() == VencordProfiles.AiId;
+        bool wasRunning = false;
+        try { wasRunning = Process.GetProcessesByName("Discord").Length > 0; } catch { }
+
+        try
+        {
+            if (wasActive)
+                KillDiscordAndWait();
+
+            if (wasActive)
+            {
+                if (VencordProfiles.UserUsable)
+                {
+                    VencordProfiles.SetActive(VencordProfiles.UserId);
+                    EnsureDiscordPatched();
+                }
+                else
+                {
+                    VencordProfiles.SetActive(VencordProfiles.NoneId);
+                    RestoreVanillaAsar();
+                }
+            }
+
+            if (Directory.Exists(VencordProfiles.AiDir))
+                Directory.Delete(VencordProfiles.AiDir, true);
+            VencordProfiles.Forget(VencordProfiles.AiId);
+
+            if (wasActive && wasRunning)
+                StartDiscord();
+
+            UpdateDiscordStatus();
+            ShowNotification(ru ? $"✅ Плагин \"{name}\" удалён." :
+                             zh ? $"✅ 插件“{name}”已删除。" :
+                                  $"✅ Plugin \"{name}\" deleted.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ru ? $"Ошибка удаления плагина: {ex.Message}" :
+                             zh ? $"删除插件时出错: {ex.Message}" :
+                                  $"Error deleting plugin: {ex.Message}",
+                "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private string ProfileDisplayName(string id)
+    {
+        if (id == VencordProfiles.AiId)
+            return "Translate AI";
+
+        return _currentLang == "zh" ? "当前 Vencord" :
+               _currentLang == "en" ? "Current Vencord" :
+                                      "Текущий Vencord";
+    }
+
+    private void CreateAiProfile()
+    {
+        string aiDir = VencordProfiles.AiDir;
+        Directory.CreateDirectory(aiDir);
+
+        string userSettings = Path.Combine(VencordProfiles.UserDir, "settings");
+        string aiSettings = Path.Combine(aiDir, "settings");
+        if (Directory.Exists(userSettings) && !Directory.Exists(aiSettings))
+            CopyDirectory(userSettings, aiSettings);
+
+        string userThemes = Path.Combine(VencordProfiles.UserDir, "themes");
+        string aiThemes = Path.Combine(aiDir, "themes");
+        if (Directory.Exists(userThemes) && !Directory.Exists(aiThemes))
+            CopyDirectory(userThemes, aiThemes);
+
+        bool hadSettings = File.Exists(Path.Combine(aiSettings, "settings.json"));
+
+        var asm = Assembly.GetExecutingAssembly();
+        using Stream? stream = asm.GetManifestResourceStream("control_center.vencord.zip");
+        if (stream == null)
+            throw new InvalidOperationException("Embedded vencord.zip was not found.");
+
+        ExtractVencordZip(stream, aiDir, hadSettings);
+        ApplyTranslateSettings(Path.Combine(aiSettings, "settings.json"), hadSettings);
+        VencordProfiles.Touch(VencordProfiles.AiId, updated: true, appVersion: AppVersion);
+    }
+
+    private void UpdateAiProfile()
+    {
+        string aiDir = VencordProfiles.AiDir;
+        if (!Directory.Exists(aiDir) || !VencordProfiles.AiUsable)
+        {
+            CreateAiProfile();
+            return;
+        }
+
+        string aiSettings = Path.Combine(aiDir, "settings");
+        Directory.CreateDirectory(aiSettings);
+        bool hadSettings = File.Exists(Path.Combine(aiSettings, "settings.json"));
+
+        var asm = Assembly.GetExecutingAssembly();
+        using Stream? stream = asm.GetManifestResourceStream("control_center.vencord.zip");
+        if (stream == null)
+            throw new InvalidOperationException("Embedded vencord.zip was not found.");
+
+        string staging = Path.Combine(aiDir, ".dist.new");
+        string oldDist = Path.Combine(aiDir, ".dist.old");
+        if (Directory.Exists(staging)) Directory.Delete(staging, true);
+        if (Directory.Exists(oldDist)) Directory.Delete(oldDist, true);
+        Directory.CreateDirectory(staging);
+
+        try
+        {
+            ExtractVencordZip(stream, aiDir, hadSettings, staging);
+
+            string distDir = Path.Combine(aiDir, "dist");
+            bool movedOld = false;
+            if (Directory.Exists(distDir))
+            {
+                Directory.Move(distDir, oldDist);
+                movedOld = true;
+            }
+
+            try
+            {
+                Directory.Move(staging, distDir);
+            }
+            catch
+            {
+                if (movedOld && !Directory.Exists(distDir) && Directory.Exists(oldDist))
+                {
+                    try { Directory.Move(oldDist, distDir); } catch { }
+                }
+                throw;
+            }
+
+            if (Directory.Exists(oldDist))
+                Directory.Delete(oldDist, true);
+
+            ApplyTranslateSettings(Path.Combine(aiSettings, "settings.json"), hadSettings);
+            VencordProfiles.Touch(VencordProfiles.AiId, updated: true, appVersion: AppVersion);
+        }
+        finally
+        {
+            try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { }
+        }
+    }
+
+    private void ExtractVencordZip(Stream stream, string targetDir, bool hadSettings, string? distStagingDir = null)
+    {
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name))
+                continue;
+
+            if (hadSettings &&
+                entry.FullName.Equals("settings/settings.json", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string relPath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+
+            if (entry.FullName.Equals("settings/quickCss.css", StringComparison.OrdinalIgnoreCase))
+            {
+                string cssPath = Path.Combine(targetDir, relPath);
+                if (File.Exists(cssPath))
+                {
+                    MergeQuickCssEntry(cssPath, entry);
+                    continue;
+                }
+            }
+
+            string destPath;
+            if (distStagingDir != null &&
+                entry.FullName.StartsWith("dist/", StringComparison.OrdinalIgnoreCase))
+            {
+                string inner = entry.FullName.Substring("dist/".Length)
+                    .Replace('/', Path.DirectorySeparatorChar);
+                destPath = Path.Combine(distStagingDir, inner);
+            }
+            else
+            {
+                destPath = Path.Combine(targetDir, relPath);
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+            entry.ExtractToFile(destPath, true);
+        }
+    }
+
+    private static void MergeQuickCssEntry(string cssPath, ZipArchiveEntry entry)
+    {
+        using var reader = new StreamReader(entry.Open());
+        MergeQuickCssBlock(cssPath, reader.ReadToEnd());
+    }
+
+    private static void MergeQuickCssBlock(string cssPath, string block)
+    {
+        const string marker = "/* === AI Translator (auto) === */";
+
+        string existing = File.Exists(cssPath) ? File.ReadAllText(cssPath) : "";
+        if (existing.Contains(marker, StringComparison.Ordinal))
+            return;
+
+        if (existing.Length > 0 && !existing.EndsWith("\n", StringComparison.Ordinal))
+            existing += "\n";
+
+        File.WriteAllText(cssPath, existing + "\n" + marker + "\n" + block + "\n");
+    }
+
+    private void ApplyTranslateSettings(string settingsJson, bool hadSettings)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsJson)!);
+
+        JsonObject root;
+        try
+        {
+            root = File.Exists(settingsJson)
+                ? JsonNode.Parse(File.ReadAllText(settingsJson))?.AsObject() ?? new JsonObject()
+                : new JsonObject();
+        }
+        catch
+        {
+            // A damaged settings file must not block the installer.
+            root = new JsonObject();
+        }
+
+        if (root["plugins"] is not JsonObject)
+            root["plugins"] = new JsonObject();
+        var plugins = root["plugins"]!.AsObject();
+
+        if (plugins["Translate"] is not JsonObject)
+            plugins["Translate"] = new JsonObject();
+        var tr = plugins["Translate"]!.AsObject();
+
+        tr["enabled"] = true;
+        if (!tr.ContainsKey("autoTranslateIncoming")) tr["autoTranslateIncoming"] = true;
+        if (!tr.ContainsKey("autoTranslate")) tr["autoTranslate"] = true;
+        if (!tr.ContainsKey("service")) tr["service"] = "local_ai";
+        if (!tr.ContainsKey("warhammerMode")) tr["warhammerMode"] = false;
+
+        if (!hadSettings)
+        {
+            if (_currentLang == "en")
+            {
+                tr["receivedInput"] = "auto";
+                tr["receivedOutput"] = "en";
+                tr["sentInput"] = "en";
+                tr["sentOutput"] = "ru";
+            }
+            else if (_currentLang == "zh")
+            {
+                tr["receivedInput"] = "auto";
+                tr["receivedOutput"] = "zh-CN";
+                tr["sentInput"] = "zh-CN";
+                tr["sentOutput"] = "ru";
+            }
+            else
+            {
+                tr["receivedInput"] = "auto";
+                tr["receivedOutput"] = "ru";
+                tr["sentInput"] = "ru";
+                tr["sentOutput"] = "en";
+            }
+        }
+
+        tr["uiLanguage"] = _currentLang;
+
+        // The AI profile ships its own prebuilt dist. Vencord's auto-updater must
+        // not replace it with a stock build and silently remove the translator.
+        root["autoUpdate"] = false;
+        root["autoUpdateNotification"] = false;
+
+        File.WriteAllText(settingsJson, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private void EnsureDiscordPatched()
+    {
+        string discordLocal = GetDiscordDir();
+        if (!Directory.Exists(discordLocal))
+            return;
+
+        byte[] loader = BuildProfileLoaderAsar();
+
+        foreach (string targetApp in Directory.GetDirectories(discordLocal, "app-*"))
+        {
+            string resources = Path.Combine(targetApp, "resources");
+            if (!Directory.Exists(resources))
+                continue;
+
+            string appAsar = Path.Combine(resources, "app.asar");
+            string backupAsar = Path.Combine(resources, "_app.asar");
+            string appFolder = Path.Combine(resources, "app");
+
+            // Legacy installers used resources\app. Move it aside instead of
+            // deleting it, then let Electron load app.asar. If neither app.asar
+            // nor _app.asar exists, resources\app may be the real unpacked
+            // Discord app: never destroy it, just skip this folder.
+            if (Directory.Exists(appFolder))
+            {
+                if (!File.Exists(appAsar) && !File.Exists(backupAsar))
+                    continue;
+
+                string backupFolder = appFolder + ".ai-translator.bak";
+                if (Directory.Exists(backupFolder))
+                    backupFolder += "-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                try { Directory.Move(appFolder, backupFolder); } catch { }
+            }
+
+            if (File.Exists(appAsar) && !File.Exists(backupAsar))
+            {
+                if (new FileInfo(appAsar).Length > 1_000_000)
+                    File.Move(appAsar, backupAsar);
+            }
+            else if (File.Exists(appAsar) && File.Exists(backupAsar))
+            {
+                if (new FileInfo(appAsar).Length > 1_000_000)
+                {
+                    File.Delete(backupAsar);
+                    File.Move(appAsar, backupAsar);
+                }
+            }
+
+            File.WriteAllBytes(appAsar, loader);
+        }
+    }
+
+    private bool IsAiDistCurrent()
+    {
+        try
+        {
+            string renderer = Path.Combine(VencordProfiles.AiDir, "dist", "renderer.js");
+            if (!File.Exists(renderer))
+                return false;
+
+            var asm = Assembly.GetExecutingAssembly();
+            using Stream? stream = asm.GetManifestResourceStream("control_center.vencord.zip");
+            if (stream == null)
+                return true;
+
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            ZipArchiveEntry? entry = archive.GetEntry("dist/renderer.js");
+            if (entry == null)
+                return true;
+
+            var fi = new FileInfo(renderer);
+            if (fi.Length != entry.Length)
+                return false;
+
+            using var entryStream = entry.Open();
+            using var fileStream = File.OpenRead(renderer);
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            byte[] expected = sha.ComputeHash(entryStream);
+            byte[] actual = sha.ComputeHash(fileStream);
+            return expected.AsSpan().SequenceEqual(actual);
+        }
+        catch
+        {
+            // Do not force repeated updates because of a transient IO error.
+            return true;
+        }
+    }
+
+    private bool IsAnyAppUnpatched()
+    {
+        try
+        {
+            string discordLocal = GetDiscordDir();
+            if (!Directory.Exists(discordLocal))
+                return false;
+
+            foreach (string targetApp in Directory.GetDirectories(discordLocal, "app-*"))
+            {
+                string resources = Path.Combine(targetApp, "resources");
+                if (!Directory.Exists(resources))
+                    continue;
+
+                string appAsar = Path.Combine(resources, "app.asar");
+                string backupAsar = Path.Combine(resources, "_app.asar");
+
+                if (Directory.Exists(Path.Combine(resources, "app")))
+                {
+                    if (File.Exists(appAsar) || File.Exists(backupAsar))
+                        return true;
+                }
+
+                if (!File.Exists(appAsar))
+                {
+                    if (File.Exists(backupAsar))
+                        return true;
+                    continue;
+                }
+
+                if (!IsOurProfileLoader(appAsar))
+                    return true;
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    private void RestoreVanillaAsar()
+    {
+        try
+        {
+            string discordLocal = GetDiscordDir();
+            if (!Directory.Exists(discordLocal))
+                return;
+
+            foreach (string targetApp in Directory.GetDirectories(discordLocal, "app-*"))
+            {
+                string resources = Path.Combine(targetApp, "resources");
+                if (!Directory.Exists(resources))
+                    continue;
+
+                string appAsar = Path.Combine(resources, "app.asar");
+                string backupAsar = Path.Combine(resources, "_app.asar");
+
+                if (!File.Exists(backupAsar))
+                    continue;
+
+                try
+                {
+                    if (File.Exists(appAsar))
+                        File.Delete(appAsar);
+                    File.Move(backupAsar, appAsar);
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Discord's stable installation folder. The environment override keeps
+    /// integration tests (and unusual portable layouts) away from the real
+    /// installation while sharing one code path.
+    /// </summary>
+    private static string GetDiscordDir()
+    {
+        string? custom = Environment.GetEnvironmentVariable("AI_TRANSLATOR_DISCORD_DIR");
+        if (!string.IsNullOrWhiteSpace(custom))
+            return custom;
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Discord");
+    }
+
+    private static void KillDiscordAndWait()
+    {
+        try
+        {
             var psi = new ProcessStartInfo
             {
                 FileName = "taskkill",
@@ -1693,48 +2531,31 @@ public partial class Form1 : Form
                 UseShellExecute = false
             };
             using var p = Process.Start(psi);
-            p?.WaitForExit(1500);
-            Thread.Sleep(500);
+            p?.WaitForExit(3000);
+        }
+        catch { }
 
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string discordLocal = Path.Combine(localAppData, "Discord");
-
-            if (Directory.Exists(discordLocal))
+        for (int i = 0; i < 30; i++)
+        {
+            try
             {
-                var appDirs = Directory.GetDirectories(discordLocal, "app-*");
-                foreach (string targetApp in appDirs)
-                {
-                    string resources = Path.Combine(targetApp, "resources");
-                    if (!Directory.Exists(resources)) continue;
-
-                    string appAsar = Path.Combine(resources, "app.asar");
-                    string backupAsar = Path.Combine(resources, "_app.asar");
-                    string appFolder = Path.Combine(resources, "app");
-
-                    // Clean up resources\app folder
-                    if (Directory.Exists(appFolder))
-                    {
-                        try { Directory.Delete(appFolder, true); } catch { }
-                    }
-
-                    // Restore original _app.asar -> app.asar
-                    if (File.Exists(backupAsar))
-                    {
-                        try
-                        {
-                            if (File.Exists(appAsar))
-                                File.Delete(appAsar);
-                            File.Move(backupAsar, appAsar);
-                        }
-                        catch { }
-                    }
-                }
+                if (Process.GetProcessesByName("Discord").Length == 0)
+                    break;
             }
+            catch { break; }
 
-            UpdateDiscordStatus();
+            Thread.Sleep(200);
+        }
 
-            // Auto-restart Discord in vanilla state
-            string updateExe = Path.Combine(localAppData, "Discord", "Update.exe");
+        Thread.Sleep(300);
+    }
+
+    private static void StartDiscord()
+    {
+        try
+        {
+            string discordDir = GetDiscordDir();
+            string updateExe = Path.Combine(discordDir, "Update.exe");
             if (File.Exists(updateExe))
             {
                 Process.Start(new ProcessStartInfo
@@ -1743,19 +2564,23 @@ public partial class Form1 : Form
                     Arguments = "--processStart Discord.exe",
                     UseShellExecute = true
                 });
+                return;
             }
 
-            ShowNotification(ru ? "✅ Плагин удалён. Discord запущен в исходном чистом виде!" :
-                             zh ? "✅ 插件已卸载。Discord 已恢复官方原版并启动！" :
-                                  "✅ Plugin removed. Discord started in vanilla mode!");
+            // Fallback for installs without Update.exe (portable/custom builds).
+            var appDirs = Directory.GetDirectories(discordDir, "app-*");
+            Array.Sort(appDirs);
+            for (int i = appDirs.Length - 1; i >= 0; i--)
+            {
+                string exe = Path.Combine(appDirs[i], "Discord.exe");
+                if (File.Exists(exe))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true });
+                    return;
+                }
+            }
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ru ? $"Ошибка при удалении плагина: {ex.Message}" :
-                            zh ? $"卸载插件时出错: {ex.Message}" :
-                                 $"Error removing plugin: {ex.Message}",
-                            "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        catch { }
     }
 
     private static void CopyDirectory(string src, string dst)
@@ -2128,20 +2953,13 @@ public partial class Form1 : Form
             string sysLang = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLower();
             if (sysLang == "zh") _currentLang = "zh";
             else if (sysLang == "ru") _currentLang = "ru";
-            else _currentLang = "ru";
+            else _currentLang = "en";
         }
     }
 
     private void SaveConfig()
     {
-        try
-        {
-            string configPath = Path.Combine(_baseDir, "config.json");
-            string modelPath = GetCurrentModelPath();
-            var cfg = new { model_path = modelPath, lang = _currentLang };
-            File.WriteAllText(configPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch { }
+        SaveCustomModelPath(GetCurrentModelPath());
     }
 
     private void SaveCustomModelPath(string path)
@@ -2149,14 +2967,27 @@ public partial class Form1 : Form
         try
         {
             string configPath = Path.Combine(_baseDir, "config.json");
-            var cfg = new { model_path = path, lang = _currentLang };
-            File.WriteAllText(configPath, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }));
+            JsonObject cfg;
+            if (File.Exists(configPath))
+                cfg = JsonNode.Parse(File.ReadAllText(configPath))?.AsObject() ?? new JsonObject();
+            else
+                cfg = new JsonObject();
+
+            // Preserve unknown keys (for example discord_warhammer) instead of
+            // dropping everything except model_path/lang.
+            cfg["model_path"] = path;
+            cfg["lang"] = _currentLang;
+
+            File.WriteAllText(configPath, cfg.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }
 
     private void StartDownload(bool isLight = false)
     {
+        if (_downloadCts != null && !_downloadCts.IsCancellationRequested)
+            return;
+
         string modelsDir = Path.Combine(_baseDir, "models");
         Directory.CreateDirectory(modelsDir);
 
@@ -2177,7 +3008,17 @@ public partial class Form1 : Form
         _lblDownloadProgress.Visible = true;
         _btnCancelDownload.Visible = true;
 
+        _downloadCts?.Dispose();
         _downloadCts = new CancellationTokenSource();
+        var ct = _downloadCts.Token;
+
+        void SafeUi(Action act)
+        {
+            if (!IsDisposed && !_isExiting && IsHandleCreated)
+            {
+                try { BeginInvoke(act); } catch { }
+            }
+        }
 
         Task.Run(async () =>
         {
@@ -2199,7 +3040,7 @@ public partial class Form1 : Form
                 {
                     await Task.Delay(500);
 
-                    if (_downloadCts.Token.IsCancellationRequested)
+                    if (ct.IsCancellationRequested)
                     {
                         try { _curlDownloadProcess?.Kill(); } catch { }
                         break;
@@ -2214,7 +3055,7 @@ public partial class Form1 : Form
 
                         if (elapsed >= 0.5)
                         {
-                            double speedBps = (currentBytes - lastBytes) / elapsed;
+                            double speedBps = Math.Max(0, (currentBytes - lastBytes) / elapsed);
                             lastBytes = currentBytes;
                             lastTime = now;
 
@@ -2223,7 +3064,7 @@ public partial class Form1 : Form
                             double mbTotal = targetBytes / (1024.0 * 1024.0);
                             double mbSpeed = speedBps / (1024.0 * 1024.0);
 
-                            BeginInvoke(() =>
+                            SafeUi(() =>
                             {
                                 _pbDownload.Value = percent;
                                 string tag = isLight ? "Index 2B" : "Qwen 7B";
@@ -2233,7 +3074,18 @@ public partial class Form1 : Form
                     }
                 }
 
-                if (_curlDownloadProcess?.ExitCode == 0 && File.Exists(partFile))
+                if (_curlDownloadProcess != null)
+                {
+                    try { _curlDownloadProcess.WaitForExit(1000); } catch { }
+                }
+
+                int exitCode = _curlDownloadProcess?.HasExited == true ? _curlDownloadProcess.ExitCode : -1;
+                try { _curlDownloadProcess?.Dispose(); } catch { }
+                _curlDownloadProcess = null;
+                _downloadCts?.Dispose();
+                _downloadCts = null;
+
+                if (exitCode == 0 && File.Exists(partFile))
                 {
                     var finalInfo = new FileInfo(partFile);
                     long minAcceptable = isLight ? 1900000000L : 4500000000L;
@@ -2242,7 +3094,7 @@ public partial class Form1 : Form
                         if (File.Exists(destFile)) File.Delete(destFile);
                         File.Move(partFile, destFile);
 
-                        BeginInvoke(() =>
+                        SafeUi(() =>
                         {
                             _pbDownload.Visible = false;
                             _lblDownloadProgress.Visible = false;
@@ -2259,7 +3111,7 @@ public partial class Form1 : Form
                     }
                 }
 
-                BeginInvoke(() =>
+                SafeUi(() =>
                 {
                     _pbDownload.Visible = false;
                     _lblDownloadProgress.Visible = false;
@@ -2272,7 +3124,12 @@ public partial class Form1 : Form
             }
             catch (Exception ex)
             {
-                BeginInvoke(() =>
+                try { _curlDownloadProcess?.Dispose(); } catch { }
+                _curlDownloadProcess = null;
+                _downloadCts?.Dispose();
+                _downloadCts = null;
+
+                SafeUi(() =>
                 {
                     _pbDownload.Visible = false;
                     _lblDownloadProgress.Visible = false;
@@ -2398,9 +3255,9 @@ public partial class Form1 : Form
             }
             else
             {
-                _btnCheckUpdate.Text = _currentLang == "ru" ? $"⚡ Обновить ({AppVersion})" :
-                                       _currentLang == "zh" ? $"⚡ 检查更新 ({AppVersion})" :
-                                            $"⚡ Update ({AppVersion})";
+                _btnCheckUpdate.Text = _currentLang == "ru" ? "🔍 Проверить обновления" :
+                                       _currentLang == "zh" ? "🔍 检查更新" :
+                                            "🔍 Check for Updates";
                 _btnCheckUpdate.BackColor = Color.FromArgb(55, 60, 68);
 
                 if (isManualClick)
@@ -2536,7 +3393,7 @@ start """" ""{exePath}""
 del ""{tempNewExe}"" >nul 2>&1
 (goto) 2>nul & del ""%~f0""
 ";
-            File.WriteAllText(updaterScript, batContent, System.Text.Encoding.UTF8);
+            File.WriteAllText(updaterScript, batContent, new UTF8Encoding(false));
 
             Process.Start(new ProcessStartInfo
             {
@@ -2553,9 +3410,9 @@ del ""{tempNewExe}"" >nul 2>&1
         {
             try { if (File.Exists(tempNewExe)) File.Delete(tempNewExe); } catch { }
             _pbAppUpdate.Visible = false;
-            _btnCheckUpdate.Text = _currentLang == "ru" ? $"⚡ Обновить ({AppVersion})" :
-                                   _currentLang == "zh" ? $"⚡ 检查更新 ({AppVersion})" :
-                                        $"⚡ Update ({AppVersion})";
+            _btnCheckUpdate.Text = _currentLang == "ru" ? "🔍 Проверить обновления" :
+                                   _currentLang == "zh" ? "🔍 检查更新" :
+                                        "🔍 Check for Updates";
             _btnCheckUpdate.BackColor = Color.FromArgb(55, 60, 68);
             _btnCheckUpdate.Cursor = Cursors.Hand;
             ShowNotification("Скачивание обновления отменено.");
@@ -2564,9 +3421,9 @@ del ""{tempNewExe}"" >nul 2>&1
         {
             try { if (File.Exists(tempNewExe)) File.Delete(tempNewExe); } catch { }
             _pbAppUpdate.Visible = false;
-            _btnCheckUpdate.Text = _currentLang == "ru" ? $"⚡ Обновить ({AppVersion})" :
-                                   _currentLang == "zh" ? $"⚡ 检查更新 ({AppVersion})" :
-                                        $"⚡ Update ({AppVersion})";
+            _btnCheckUpdate.Text = _currentLang == "ru" ? "🔍 Проверить обновления" :
+                                   _currentLang == "zh" ? "🔍 检查更新" :
+                                        "🔍 Check for Updates";
             _btnCheckUpdate.BackColor = Color.FromArgb(55, 60, 68);
             _btnCheckUpdate.Cursor = Cursors.Hand;
             MessageBox.Show("Ошибка обновления: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -2668,10 +3525,21 @@ del ""{tempNewExe}"" >nul 2>&1
             Cursor = Cursors.Hand
         };
         _btnSidePaste.FlatAppearance.BorderSize = 0;
-        _btnSidePaste.Click += (s, e) =>
+        _btnSidePaste.Click += async (s, e) =>
         {
             try
             {
+                if (Clipboard.ContainsImage())
+                {
+                    var img = Clipboard.GetImage();
+                    if (img != null)
+                    {
+                        using var bmp = new Bitmap(img);
+                        await ProcessSideOcrImageAsync(bmp);
+                        return;
+                    }
+                }
+
                 if (Clipboard.ContainsText())
                 {
                     string paste = Clipboard.GetText();
@@ -2704,6 +3572,18 @@ del ""{tempNewExe}"" >nul 2>&1
             _txtSideInput.Text = "";
             _txtSideOutput.Text = "";
             _lblSideStatus.Text = "";
+            _lastTranslatedImage?.Dispose();
+            _lastTranslatedImage = null;
+            if (_picSideOutput != null)
+            {
+                _picSideOutput.Image = null;
+                _picSideOutput.Visible = false;
+            }
+            if (_txtSideOutput != null) _txtSideOutput.Visible = true;
+            if (_btnToggleOutputMode != null) _btnToggleOutputMode.Visible = false;
+            _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" };
+            _isWarhammerModeEnabled = false;
+            UpdateWarhammerButtonStyle();
             _txtSideInput.Focus();
         };
 
@@ -2717,15 +3597,60 @@ del ""{tempNewExe}"" >nul 2>&1
             ForeColor = Color.White,
             BorderStyle = BorderStyle.FixedSingle,
             Location = new Point(14, 76),
-            Size = new Size(352, 195)
+            Size = new Size(352, 195),
+            AllowDrop = true
         };
-        _txtSideInput.KeyDown += (s, e) =>
+        _txtSideInput.KeyDown += async (s, e) =>
         {
             if (e.Control && e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
                 _ = PerformQuickTranslationAsync();
             }
+            else if (e.Control && e.KeyCode == Keys.V)
+            {
+                try
+                {
+                    if (Clipboard.ContainsImage())
+                    {
+                        e.SuppressKeyPress = true;
+                        var img = Clipboard.GetImage();
+                        if (img != null)
+                        {
+                            using var bmp = new Bitmap(img);
+                            await ProcessSideOcrImageAsync(bmp);
+                        }
+                    }
+                }
+                catch { }
+            }
+        };
+        _txtSideInput.DragEnter += (s, e) =>
+        {
+            if (e.Data != null && (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.Text)))
+                e.Effect = DragDropEffects.Copy;
+        };
+        _txtSideInput.DragDrop += async (s, e) =>
+        {
+            try
+            {
+                if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    var files = (string[])e.Data.GetData(DataFormats.FileDrop)!;
+                    if (files.Length > 0 && File.Exists(files[0]))
+                    {
+                        string ext = Path.GetExtension(files[0]).ToLower();
+                        if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp")
+                        {
+                            using var fs = new FileStream(files[0], FileMode.Open, FileAccess.Read);
+                            using var bmp = new Bitmap(fs);
+                            await ProcessSideOcrImageAsync(bmp);
+                            return;
+                        }
+                    }
+                }
+            }
+            catch { }
         };
 
         // Auto-translate listener with debounce & 1-to-1 unchanged text suppression
@@ -2748,22 +3673,22 @@ del ""{tempNewExe}"" >nul 2>&1
                 return;
             }
 
-            _autoTranslateDebounceTimer?.Stop();
-            _autoTranslateDebounceTimer?.Dispose();
-            _autoTranslateDebounceTimer = new System.Windows.Forms.Timer { Interval = 450 };
-            _autoTranslateDebounceTimer.Tick += (ts, te) =>
+            if (_autoTranslateDebounceTimer == null)
             {
-                _autoTranslateDebounceTimer?.Stop();
-                _autoTranslateDebounceTimer?.Dispose();
-                _autoTranslateDebounceTimer = null;
-
-                if (!_isAutoTranslateEnabled) return;
-                string toTrans = _txtSideInput.Text.Trim();
-                if (!string.IsNullOrWhiteSpace(toTrans) && toTrans != _lastTranslatedText)
+                _autoTranslateDebounceTimer = new System.Windows.Forms.Timer { Interval = 450 };
+                _autoTranslateDebounceTimer.Tick += (ts, te) =>
                 {
-                    _ = PerformQuickTranslationAsync();
-                }
-            };
+                    _autoTranslateDebounceTimer?.Stop();
+
+                    if (!_isAutoTranslateEnabled) return;
+                    string toTrans = _txtSideInput.Text.Trim();
+                    if (!string.IsNullOrWhiteSpace(toTrans) && toTrans != _lastTranslatedText)
+                    {
+                        _ = PerformQuickTranslationAsync();
+                    }
+                };
+            }
+            _autoTranslateDebounceTimer.Stop();
             _autoTranslateDebounceTimer.Start();
         };
 
@@ -2775,7 +3700,7 @@ del ""{tempNewExe}"" >nul 2>&1
             BackColor = Color.FromArgb(59, 130, 246),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(224, 40),
+            Size = new Size(224, 34),
             Location = new Point(14, 277),
             Cursor = Cursors.Hand
         };
@@ -2789,7 +3714,7 @@ del ""{tempNewExe}"" >nul 2>&1
             BackColor = Color.FromArgb(45, 49, 58),
             ForeColor = Color.FromArgb(160, 165, 175),
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(122, 40),
+            Size = new Size(122, 34),
             Location = new Point(244, 277),
             Cursor = Cursors.Hand
         };
@@ -2815,13 +3740,39 @@ del ""{tempNewExe}"" >nul 2>&1
             }
         };
 
+        // Warhammer 40k Mode Toggle Button
+        _btnWarhammerMode = new Button
+        {
+            Text = "⚙️ Warhammer 40k: ВЫКЛ",
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            BackColor = Color.FromArgb(36, 39, 46),
+            ForeColor = Color.FromArgb(156, 163, 175),
+            FlatStyle = FlatStyle.Flat,
+            Size = new Size(352, 28),
+            Location = new Point(14, 316),
+            Cursor = Cursors.Hand
+        };
+        _btnWarhammerMode.FlatAppearance.BorderSize = 0;
+        _btnWarhammerMode.Click += (s, e) =>
+        {
+            _isWarhammerModeEnabled = !_isWarhammerModeEnabled;
+            UpdateWarhammerButtonStyle();
+
+            string text = _txtSideInput.Text.Trim();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                _lastTranslatedText = "";
+                _ = PerformQuickTranslationAsync();
+            }
+        };
+
         // Status Label under the button
         _lblSideStatus = new Label
         {
             Text = "",
             Font = new Font("Segoe UI", 8.5f),
             ForeColor = Color.FromArgb(156, 163, 175),
-            Location = new Point(14, 321),
+            Location = new Point(14, 348),
             Size = new Size(352, 18),
             TextAlign = ContentAlignment.MiddleLeft
         };
@@ -2832,7 +3783,7 @@ del ""{tempNewExe}"" >nul 2>&1
             Text = "На язык:",
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             ForeColor = Color.FromArgb(156, 163, 175),
-            Location = new Point(14, 347),
+            Location = new Point(14, 373),
             Size = new Size(52, 22),
             TextAlign = ContentAlignment.MiddleLeft
         };
@@ -2844,7 +3795,7 @@ del ""{tempNewExe}"" >nul 2>&1
             BackColor = Color.FromArgb(36, 39, 45),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Location = new Point(68, 344),
+            Location = new Point(68, 370),
             Size = new Size(100, 28)
         };
 
@@ -2856,11 +3807,37 @@ del ""{tempNewExe}"" >nul 2>&1
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
             Size = new Size(32, 28),
-            Location = new Point(172, 344),
+            Location = new Point(172, 370),
             Cursor = Cursors.Hand
         };
         _btnSwapLanguages.FlatAppearance.BorderSize = 0;
         _btnSwapLanguages.Click += (s, e) => SwapTranslationDirection();
+
+        _btnToggleOutputMode = new Button
+        {
+            Text = "🖼️",
+            Font = new Font("Segoe UI", 9.5f),
+            BackColor = Color.FromArgb(74, 108, 247),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Size = new Size(38, 30),
+            Location = new Point(206, 368),
+            Cursor = Cursors.Hand,
+            Visible = false
+        };
+        _btnToggleOutputMode.FlatAppearance.BorderSize = 0;
+        _btnToggleOutputMode.Click += (s, e) =>
+        {
+            if (_lastTranslatedImage == null) return;
+            bool showImg = !_picSideOutput.Visible;
+            _picSideOutput.Visible = showImg;
+            _txtSideOutput.Visible = !showImg;
+            _btnToggleOutputMode.Text = showImg ? "🖼️" : "📝";
+            _btnToggleOutputMode.BackColor = showImg ? Color.FromArgb(74, 108, 247) : Color.FromArgb(45, 49, 58);
+            _btnSideCopy.Text = showImg
+                ? (_currentLang switch { "zh" => "📋 复制图片", "en" => "📋 Copy Image", _ => "📋 Копировать картинку" })
+                : (_currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" });
+        };
 
         // Extra wide & large copy button so it's effortless to click!
         _btnSideCopy = new Button
@@ -2870,26 +3847,38 @@ del ""{tempNewExe}"" >nul 2>&1
             BackColor = Color.FromArgb(16, 185, 129),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(156, 30),
-            Location = new Point(210, 342),
+            Size = new Size(118, 30),
+            Location = new Point(248, 368),
             Cursor = Cursors.Hand
         };
         _btnSideCopy.FlatAppearance.BorderSize = 0;
         _btnSideCopy.Click += (s, e) =>
         {
-            string outText = _txtSideOutput.Text;
-            if (!string.IsNullOrWhiteSpace(outText))
+            if (_picSideOutput.Visible && _lastTranslatedImage != null)
             {
                 try
                 {
-                    Clipboard.SetText(outText);
-                    ShowNotification(_currentLang switch { "zh" => "翻译结果已复制！", "en" => "Translation copied!", _ => "Перевод скопирован в буфер!" });
+                    Clipboard.SetImage(_lastTranslatedImage);
+                    ShowNotification(_currentLang switch { "zh" => "翻译图片已复制！", "en" => "Translated image copied!", _ => "Переведенная картинка скопирована в буфер!" });
                 }
                 catch { }
             }
+            else
+            {
+                string outText = _txtSideOutput.Text;
+                if (!string.IsNullOrWhiteSpace(outText))
+                {
+                    try
+                    {
+                        Clipboard.SetText(outText);
+                        ShowNotification(_currentLang switch { "zh" => "翻译结果已复制！", "en" => "Translation copied!", _ => "Перевод скопирован в буфер!" });
+                    }
+                    catch { }
+                }
+            }
         };
 
-        // Bottom Box: Output TextBox (Height = 290)
+        // Bottom Box: Output TextBox (Height = 262)
         _txtSideOutput = new TextBox
         {
             Multiline = true,
@@ -2899,8 +3888,45 @@ del ""{tempNewExe}"" >nul 2>&1
             BackColor = Color.FromArgb(18, 19, 22),
             ForeColor = Color.FromArgb(240, 243, 250),
             BorderStyle = BorderStyle.FixedSingle,
-            Location = new Point(14, 376),
-            Size = new Size(352, 290)
+            Location = new Point(14, 404),
+            Size = new Size(352, 262)
+        };
+
+        // Bottom PictureBox: Output Image (Height = 262)
+        _picSideOutput = new PictureBox
+        {
+            Location = new Point(14, 404),
+            Size = new Size(352, 262),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BackColor = Color.FromArgb(18, 19, 22),
+            BorderStyle = BorderStyle.FixedSingle,
+            Cursor = Cursors.Hand,
+            Visible = false
+        };
+        _picSideOutput.Click += (s, e) =>
+        {
+            if (_lastTranslatedImage != null)
+            {
+                try
+                {
+                    Clipboard.SetImage(_lastTranslatedImage);
+                    ShowNotification(_currentLang switch { "zh" => "翻译图片已复制到剪贴板！", "en" => "Translated image copied!", _ => "Картинка скопирована в буфер!" });
+                }
+                catch { }
+            }
+        };
+        _picSideOutput.DoubleClick += (s, e) =>
+        {
+            if (_lastTranslatedImage != null)
+            {
+                try
+                {
+                    string tmp = Path.Combine(Path.GetTempPath(), $"translated_screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+                    _lastTranslatedImage.Save(tmp, ImageFormat.Png);
+                    Process.Start(new ProcessStartInfo(tmp) { UseShellExecute = true });
+                }
+                catch { }
+            }
         };
 
         // Bottom Hint Label
@@ -2916,6 +3942,7 @@ del ""{tempNewExe}"" >nul 2>&1
 
         PopulateTranslateLanguages();
         UpdateAutoTranslateButtonStyle();
+        UpdateWarhammerButtonStyle();
 
         _pnlSideTranslator.Controls.Add(_lblSideTitle);
         _pnlSideTranslator.Controls.Add(_btnCloseSide);
@@ -2925,13 +3952,36 @@ del ""{tempNewExe}"" >nul 2>&1
         _pnlSideTranslator.Controls.Add(_txtSideInput);
         _pnlSideTranslator.Controls.Add(_btnSideTranslate);
         _pnlSideTranslator.Controls.Add(_btnAutoTranslate);
+        _pnlSideTranslator.Controls.Add(_btnWarhammerMode);
         _pnlSideTranslator.Controls.Add(_lblSideStatus);
         _pnlSideTranslator.Controls.Add(_lblTargetLang);
         _pnlSideTranslator.Controls.Add(_cbTargetLanguage);
         _pnlSideTranslator.Controls.Add(_btnSwapLanguages);
+        _pnlSideTranslator.Controls.Add(_btnToggleOutputMode);
         _pnlSideTranslator.Controls.Add(_btnSideCopy);
         _pnlSideTranslator.Controls.Add(_txtSideOutput);
+        _pnlSideTranslator.Controls.Add(_picSideOutput);
         _pnlSideTranslator.Controls.Add(_lblSideHint);
+    }
+
+    private void UpdateWarhammerButtonStyle()
+    {
+        if (_btnWarhammerMode == null) return;
+        bool ru = _currentLang == "ru";
+        bool zh = _currentLang == "zh";
+
+        if (_isWarhammerModeEnabled)
+        {
+            _btnWarhammerMode.BackColor = Color.FromArgb(140, 29, 29); // Gothic Imperial Crimson
+            _btnWarhammerMode.ForeColor = Color.FromArgb(254, 240, 138); // Pale Gold
+            _btnWarhammerMode.Text = ru ? "⚔️ Warhammer 40k: ВКЛ" : zh ? "⚔️ 战锤40K模式: 开启" : "⚔️ Warhammer 40k: ON";
+        }
+        else
+        {
+            _btnWarhammerMode.BackColor = Color.FromArgb(36, 39, 46);
+            _btnWarhammerMode.ForeColor = Color.FromArgb(156, 163, 175);
+            _btnWarhammerMode.Text = ru ? "⚙️ Warhammer 40k: ВЫКЛ" : zh ? "⚙️ 战锤40K模式: 关闭" : "⚙️ Warhammer 40k: OFF";
+        }
     }
 
     private void UpdateAutoTranslateButtonStyle()
@@ -3127,6 +4177,19 @@ del ""{tempNewExe}"" >nul 2>&1
         _lastTranslatedText = "";
         _isAutoTranslateEnabled = false;
         UpdateAutoTranslateButtonStyle();
+        _isWarhammerModeEnabled = false;
+        UpdateWarhammerButtonStyle();
+
+        _lastTranslatedImage?.Dispose();
+        _lastTranslatedImage = null;
+        if (_picSideOutput != null)
+        {
+            _picSideOutput.Image = null;
+            _picSideOutput.Visible = false;
+        }
+        if (_txtSideOutput != null) _txtSideOutput.Visible = true;
+        if (_btnToggleOutputMode != null) _btnToggleOutputMode.Visible = false;
+        _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" };
 
         // 3. Hide side panel and restore exact form size and screen position
         _pnlSideTranslator.Visible = false;
@@ -3174,6 +4237,7 @@ del ""{tempNewExe}"" >nul 2>&1
 
         PopulateTranslateLanguages();
         UpdateAutoTranslateButtonStyle();
+        UpdateWarhammerButtonStyle();
     }
 
     private async Task PerformQuickTranslationAsync()
@@ -3204,6 +4268,29 @@ del ""{tempNewExe}"" >nul 2>&1
         string tgt = GetSelectedTargetLangCode();
         string direction = $"{src}->{tgt}";
 
+        bool isSameLanguage = (src == tgt) || (src.StartsWith("ru") && tgt.StartsWith("ru")) || (src.StartsWith("en") && tgt.StartsWith("en")) || (src.StartsWith("zh") && tgt.StartsWith("zh"));
+        if (!_isWarhammerModeEnabled && isSameLanguage)
+        {
+            _txtSideOutput.Text = input;
+            _lblSideStatus.Text = _currentLang switch { "zh" => "源语言与目标语言相同", "en" => "Source and target languages match", _ => "Языки совпадают" };
+            _lblSideStatus.ForeColor = Color.FromArgb(156, 163, 175);
+            _btnSideTranslate.Enabled = true;
+            return;
+        }
+
+        if (_isWarhammerModeEnabled && !_isServerHealthy)
+        {
+            _lblSideStatus.Text = _currentLang switch
+            {
+                "zh" => "⚠️ 战锤40K模式需要启动本地AI模型！",
+                "en" => "⚠️ Warhammer 40k mode requires local AI model to be started!",
+                _ => "⚠️ Режим Warhammer 40k требует запущенной локальной нейросети!"
+            };
+            _lblSideStatus.ForeColor = Color.FromArgb(239, 68, 68);
+            _btnSideTranslate.Enabled = true;
+            return;
+        }
+
         try
         {
             string result = "";
@@ -3214,7 +4301,7 @@ del ""{tempNewExe}"" >nul 2>&1
             {
                 try
                 {
-                    result = await TranslateViaLocalAiAsync(input, direction, ct);
+                    result = await TranslateViaLocalAiAsync(input, direction, _isWarhammerModeEnabled, ct);
                     usedAi = !string.IsNullOrWhiteSpace(result);
                 }
                 catch (OperationCanceledException) { return; }
@@ -3224,8 +4311,8 @@ del ""{tempNewExe}"" >nul 2>&1
                 }
             }
 
-            // 2. Fallback to Google Translate if local AI was offline or returned empty
-            if (string.IsNullOrWhiteSpace(result))
+            // 2. Fallback to Google Translate if local AI was offline or returned empty (disabled in Warhammer mode)
+            if (string.IsNullOrWhiteSpace(result) && !_isWarhammerModeEnabled)
             {
                 result = await TranslateViaGoogleAsync(input, direction, ct);
             }
@@ -3234,12 +4321,21 @@ del ""{tempNewExe}"" >nul 2>&1
 
             if (!string.IsNullOrWhiteSpace(result))
             {
+                _picSideOutput.Visible = false;
+                _txtSideOutput.Visible = true;
+                _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" };
+                if (_lastTranslatedImage != null)
+                {
+                    _btnToggleOutputMode.Text = "📝";
+                    _btnToggleOutputMode.BackColor = Color.FromArgb(45, 49, 58);
+                }
                 _txtSideOutput.Text = result;
                 _lastTranslatedText = input; // Mark this text as translated to avoid duplicate re-translations!
 
                 string currentModel = Path.GetFileName(GetCurrentModelPath());
                 bool isLight = currentModel.Equals(LightModelFilename, StringComparison.OrdinalIgnoreCase);
-                string modelTag = usedAi ? (isLight ? "Index 2B" : "Qwen 7B") : "Google";
+                string modelBase = usedAi ? (isLight ? "Index 2B" : "Qwen 7B") : "Google";
+                string modelTag = _isWarhammerModeEnabled ? $"Warhammer 40k / {modelBase}" : modelBase;
                 _lblSideStatus.Text = $"✓ {_currentLang switch { "zh" => "已完成", "en" => "Done", _ => "Готово" }} ({modelTag})";
                 _lblSideStatus.ForeColor = Color.FromArgb(34, 197, 94);
             }
@@ -3264,42 +4360,240 @@ del ""{tempNewExe}"" >nul 2>&1
         }
     }
 
-    private static async Task<string> TranslateViaLocalAiAsync(string text, string direction, CancellationToken ct)
+    private async Task ProcessSideOcrImageAsync(Bitmap bmp)
+    {
+        try
+        {
+            _btnSideTranslate.Enabled = false;
+            _lblSideStatus.Text = _currentLang switch
+            {
+                "zh" => "🔍 正在识别并翻译图片中的文字...",
+                "en" => "🔍 Recognizing and translating image...",
+                _ => "🔍 Распознавание и перевод картинки..."
+            };
+            _lblSideStatus.ForeColor = Color.FromArgb(147, 197, 253);
+
+            string prefLang = _cbSourceLanguage.SelectedIndex == 2 ? "ru" : "en";
+
+            Func<string, Task<string>> transFunc = async (textToTranslate) =>
+            {
+                string src = GetSelectedSourceLangCode();
+                string tgt = GetSelectedTargetLangCode();
+                string direction = $"{src}->{tgt}";
+                string res = "";
+
+                if (_isServerHealthy)
+                {
+                    try
+                    {
+                        res = await TranslateViaLocalAiAsync(textToTranslate, direction, _isWarhammerModeEnabled, CancellationToken.None);
+                    }
+                    catch { }
+                }
+
+                if (string.IsNullOrWhiteSpace(res) && !_isWarhammerModeEnabled)
+                {
+                    res = await TranslateViaGoogleAsync(textToTranslate, direction, CancellationToken.None);
+                }
+
+                return string.IsNullOrWhiteSpace(res) ? textToTranslate : res;
+            };
+
+            var (translatedBmp, origText, transText) = await OcrHelper.TranslateImageOverlayAsync(bmp, prefLang, transFunc);
+
+            if (translatedBmp == null || string.IsNullOrWhiteSpace(origText))
+            {
+                _lblSideStatus.Text = _currentLang switch
+                {
+                    "zh" => "⚠️ 未在图片中检测到文字",
+                    "en" => "⚠️ No text detected on image",
+                    _ => "⚠️ Текст на скриншоте не обнаружен"
+                };
+                _lblSideStatus.ForeColor = Color.FromArgb(239, 68, 68);
+                return;
+            }
+
+            _lastTranslatedImage?.Dispose();
+            _lastTranslatedImage = translatedBmp;
+            _picSideOutput.Image = _lastTranslatedImage;
+            _picSideOutput.Visible = true;
+            _txtSideOutput.Visible = false;
+
+            _lastTranslatedText = origText;
+            _txtSideInput.Text = origText;
+            _txtSideOutput.Text = transText;
+
+            _btnToggleOutputMode.Visible = true;
+            _btnToggleOutputMode.Text = "🖼️";
+            _btnToggleOutputMode.BackColor = Color.FromArgb(74, 108, 247);
+            _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制图片", "en" => "📋 Copy Image", _ => "📋 Копировать картинку" };
+
+            string currentModel = Path.GetFileName(GetCurrentModelPath());
+            bool isLight = currentModel.Equals(LightModelFilename, StringComparison.OrdinalIgnoreCase);
+            string modelBase = _isServerHealthy ? (isLight ? "Index 2B" : "Qwen 7B") : "Google";
+            string modelTag = _isWarhammerModeEnabled ? $"Warhammer 40k / {modelBase}" : modelBase;
+
+            _lblSideStatus.Text = $"✓ {_currentLang switch { "zh" => "图片已翻译", "en" => "Image translated", _ => "Картинка переведена" }} ({modelTag})";
+            _lblSideStatus.ForeColor = Color.FromArgb(52, 211, 153);
+
+            ShowNotification(_currentLang switch
+            {
+                "zh" => "图片已翻译！点击图片或‘复制’即可直接粘贴",
+                "en" => "Image translated! Click image or 'Copy' to paste",
+                _ => "Картинка переведена! Нажмите на неё или 'Скопировать'"
+            });
+        }
+        catch (Exception ex)
+        {
+            _lblSideStatus.Text = $"⚠️ OCR: {ex.Message}";
+            _lblSideStatus.ForeColor = Color.FromArgb(239, 68, 68);
+        }
+        finally
+        {
+            _btnSideTranslate.Enabled = true;
+        }
+    }
+
+    private static async Task<string> TranslateViaLocalAiAsync(string text, string direction, bool isWarhammer, CancellationToken ct)
     {
         string[] parts = direction.Split("->");
-        string src = parts[0];
+        string src = parts[0].ToLowerInvariant();
         string tgt = parts[1].ToLowerInvariant();
         bool toRu = tgt.StartsWith("ru");
         bool toZh = tgt.StartsWith("zh");
+        bool toEn = tgt.StartsWith("en");
+
+        bool hasCyrillic = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\u0400-\u04FF]");
+        bool hasChinese = System.Text.RegularExpressions.Regex.IsMatch(text, @"[\u4e00-\u9fa5]");
+        bool sameLang = (src == tgt) ||
+                        (src.StartsWith("ru") && toRu) ||
+                        (src.StartsWith("en") && toEn) ||
+                        (src.StartsWith("zh") && toZh) ||
+                        (src == "auto" && ((hasCyrillic && toRu) || (hasChinese && toZh) || (!hasCyrillic && !hasChinese && toEn)));
+
+        string targetLangName = tgt switch
+        {
+            "de" => "German",
+            "fr" => "French",
+            "ja" => "Japanese",
+            "es" => "Spanish",
+            "it" => "Italian",
+            "pl" => "Polish",
+            "uk" => "Ukrainian",
+            "ko" => "Korean",
+            "tr" => "Turkish",
+            "pt" => "Portuguese",
+            _ => tgt.ToUpperInvariant()
+        };
 
         string systemPrompt;
-        if (toRu)
+        var fewShots = new List<(string user, string assistant)>();
+        Func<string, string> wrapUser = t => t;
+        if (isWarhammer)
         {
-            systemPrompt = "Translate the following message into natural, clear Russian chat speech.\nSTRICT RULES:\n1. Output ONLY the direct Russian translation. Never explain, never converse, never add quotes, notes, or <think> tags.\n2. Output strictly in Russian Cyrillic. Keep words separated by normal spaces.\n3. RARE & ARCHAIC TITLES: Translate English scholarly, administrative, and factional titles accurately (provost -> ректор/прево/декан, lector -> преподаватель/лектор, magister -> магистр, legate -> легат, archon -> архонт, preceptor -> наставник).\n4. MIXED CHAT & SLANG: If message mixes Russian slang with English words (e.g. 'Тип provost' -> 'Типа ректор' or 'Вроде ректора'), translate smoothly into natural Russian.\n5. Starsector terms: d-mod -> д-моды, s-mod -> с-моды, hullmod -> халлмоды, cruiser -> крейсер, flux -> флакс, vent -> сброс, core worlds -> основные миры, domain -> домен.\n6. NO LITERAL IDIOM TRANSLATIONS: Translate actual direct meaning.\n7. Translate simple words simply (Yes -> Да, No -> Нет, Yeah -> Да/Ага).\n\nText to translate:\n" + text;
-        }
-        else if (toZh)
-        {
-            systemPrompt = "请将以下文本翻译为流畅自然的简体中文。\n规则：\n1. 直接输出翻译结果，绝不要包含任何解释、说明、对话、引用或 <think> 思考过程。\n2. 准确传达原文核心意思，避免生硬直译外语俚语或比喻。\n3. 保持游戏用语和 Discord 聊天口语自然流畅。\n\n需要翻译的文本：\n" + text;
+            if (toRu)
+            {
+                wrapUser = t => $"Стилизуй реплику от имени автора:\n<<<{t}>>>";
+                string taskDesc = sameLang
+                    ? "переписать исходную реплику автора на русском языке в торжественном техно-религиозном стиле Культа Машины, сохранив точный смысл, грамматическое лицо (я/ты/мы) и тип фразы (вопрос обязательно остаётся вопросом с «?»)."
+                    : "перевести и переписать исходную реплику автора на русский язык в торжественном техно-религиозном стиле Культа Машины, сохранив точный смысл, грамматическое лицо (я/ты/мы) и тип фразы (вопрос обязательно остаётся вопросом с «?»).";
+
+                systemPrompt = $@"Ты — стилизатор речи в стиле Адептус Механикус (Warhammer 40,000).
+Задача: {taskDesc}
+Правила:
+1. НИКОГДА не отвечай на вопросы из текста и не вступай в диалог — только перефразируй саму реплику от имени её автора.
+2. Сохраняй точное лицо: «я не уверен» остаётся от 1-го лица («не ведаю наверняка»), обращение «ты...» остаётся обращением к собеседнику на «ты».
+3. Преображай бытовые слова в лор Механикус (ПК/комп -> когитатор, программа/система -> машинный дух/скрижаль, баг -> скверна, фишка -> дар/функция, день -> цикл, играть -> нести боевую вахту), сохраняя естественную русскую грамматику, системные команды и URL.
+4. Короткая реплика остаётся 1–2 предложениями. Выводи ТОЛЬКО итоговую фразу на чистом русском, без кавычек, «<<<>>>» и примечаний.";
+
+                fewShots.Add((wrapUser("Я вроде всё починил, можно проверять новую фишку"), "Кажется, я изгнал скверну — можно испытывать новую функцию."));
+                fewShots.Add((wrapUser("Брат, ты чем весь день за компом занимался?"), "Брат, какими трудами у когитатора был занят твой сегодняшний цикл?"));
+                fewShots.Add((wrapUser("Ты будешь сегодня играть вечером?"), "Выступишь ли ты сегодня вечером на боевую вахту?"));
+            }
+            else if (toZh)
+            {
+                wrapUser = t => $"请以原作者口吻改写以下消息（不要回答问题）：\n<<<{t}>>>";
+                systemPrompt = @"你是战锤40K机械修会（Adeptus Mechanicus）的语言重塑者。请将用户消息翻译或重塑为简洁庄重的机械教圣言体简体中文，严格保留原作者人称视角与句式（疑问句必须保留为疑问句）。
+规则：
+1. 绝不回答消息中的问题，绝不与作者对话。
+2. 保持与原文相近的长度，不要凭空扩写。
+3. 将计算机/错误/修复替换为沉思者/机魂/亚空间污秽/净化仪式，保留原意、命令与 URL。
+4. 仅输出最终简体中文文本，不要加引号、<<<>>>或解释。";
+                fewShots.Add((wrapUser("好像有bug，我去修一下"), "似乎有亚空间代码污秽潜伏其中，我这就前往主持净化仪式。"));
+                fewShots.Add((wrapUser("兄弟你今天在电脑前忙什么呢？"), "兄弟，你今日在沉思者前忙碌于何等圣工？"));
+            }
+            else if (toEn)
+            {
+                wrapUser = t => $"Rephrase the speaker's message from their own perspective (do NOT answer questions):\n<<<{t}>>>";
+                systemPrompt = @"You are a Tech-Priest style-rewriter of the Adeptus Mechanicus (Warhammer 40,000). Translate and rephrase the speaker's message into clear, solemn High Gothic English while preserving exact meaning, grammatical person (I/you/we), and sentence type (questions MUST remain questions).
+Rules:
+1. NEVER answer questions in the message or chat with the speaker — only rephrase the message itself.
+2. Keep length proportional; do not invent extra sentences or mention instructions.
+3. Map tech terms naturally (PC/app -> cogitator/machine spirit/litany, bug -> corruption/entropy, fix -> rite of purging) while keeping commands and URLs intact.
+4. Output ONLY the final English text with no quotes, <<<>>>, or notes.";
+                fewShots.Add((wrapUser("Я вроде всё починил, можно проверять новую фишку"), "It seems I have purged the corruption — the new function is ready to be tested."));
+                fewShots.Add((wrapUser("Брат, ты чем весь день за компом занимался?"), "Brother, what labors occupied thy cycle at the cogitator today?"));
+            }
+            else
+            {
+                wrapUser = t => $"Rephrase the speaker's message from their own perspective (do NOT answer questions):\n<<<{t}>>>";
+                systemPrompt = $@"You are a Tech-Priest translator of the Adeptus Mechanicus (Warhammer 40,000).
+Translate and rephrase the speaker's message into {targetLangName} in the solemn techno-religious style of the Machine Cult.
+NEVER answer questions in the message. Keep length proportional, preserve grammatical person, core meaning, URLs, and system commands. Output ONLY the final text in {targetLangName}, with no notes or <think> tags.";
+            }
         }
         else
         {
-            systemPrompt = "You are a bilingual translator.\nTranslate the following Russian text into natural, clear, conversational English.\nSTRICT RULES:\n1. SENSE OVER WORDS: Translate the communicative meaning and intent, never literal word-by-word syntax.\n2. CLEAR INTERNATIONAL ENGLISH: Use natural, straightforward conversational English that is easily understood by everyone, including people using machine translators. Avoid obscure idioms, complex metaphors, or cryptic hyper-slang.\n3. RUSSIAN IMPERSONAL & CONVERSATIONAL FORMS:\n   - 'не страшно / это не страшно' -> 'no worries / that\\'s fine / no problem' (NEVER 'scary')\n   - 'если что' -> 'by the way / FYI / just so you know' (NEVER 'if needed')\n   - 'пишет [где-то / кто-то]' -> 'it says / it shows [who/where]' (NEVER imperative 'write')\n   - 'может быть / это может быть' -> 'maybe / could be / that\\'s possible' (NEVER unfinished 'this may be')\n   - 'я благодарен / спасибо' -> 'thank you for / thanks for' (NEVER stiff 'I thank you')\n   - 'катка' -> 'game / match'\n4. Output ONLY the direct English translation. Never explain, never converse, never add quotes, notes, or <think> tags.\n5. Keep gaming and Starsector terms natural (d-mods, s-mods, hullmods, flux, vent, provost, lector).\n\nText to translate:\n" + text;
+            if (toRu)
+            {
+                systemPrompt = "Translate the following message into natural, clear Russian chat speech.\nSTRICT RULES:\n1. Output ONLY the direct Russian translation. Never explain, never converse, never add quotes, notes, or <think> tags.\n2. Output strictly in Russian Cyrillic. Keep words separated by normal spaces.\n3. RARE & ARCHAIC TITLES: Translate English scholarly, administrative, and factional titles accurately (provost -> ректор/прево/декан, lector -> преподаватель/лектор, magister -> магистр, legate -> легат, archon -> архонт, preceptor -> наставник).\n4. MIXED CHAT & SLANG: If message mixes Russian slang with English words (e.g. 'Тип provost' -> 'Типа ректор' or 'Вроде ректора'), translate smoothly into natural Russian.\n5. Starsector terms: d-mod -> д-моды, s-mod -> с-моды, hullmod -> халлмоды, cruiser -> крейсер, flux -> флакс, vent -> сброс, core worlds -> основные миры, domain -> домен.\n6. NO LITERAL IDIOM TRANSLATIONS: Translate actual direct meaning.\n7. Translate simple words simply (Yes -> Да, No -> Нет, Yeah -> Да/Ага).";
+            }
+            else if (toZh)
+            {
+                systemPrompt = "请将以下文本翻译为流畅自然的简体中文。\n规则：\n1. 直接输出翻译结果，绝不要包含任何解释、说明、对话、引用或 <think> 思考过程。\n2. 准确传达原文核心意思，避免生硬直译外语俚语或比喻。\n3. 保持游戏用语和 Discord 聊天口语自然流畅。";
+            }
+            else if (toEn)
+            {
+                systemPrompt = "You are a bilingual translator.\nTranslate the user's message into natural, clear, conversational English.\nSTRICT RULES:\n1. SENSE OVER WORDS: Translate the communicative meaning and intent, never literal word-by-word syntax.\n2. CLEAR INTERNATIONAL ENGLISH: Use natural, straightforward conversational English that is easily understood by everyone, including people using machine translators. Avoid obscure idioms, complex metaphors, or cryptic hyper-slang.\n3. RUSSIAN IMPERSONAL & CONVERSATIONAL FORMS:\n   - 'не страшно / это не страшно' -> 'no worries / that's fine / no problem' (NEVER 'scary')\n   - 'если что' -> 'by the way / FYI / just so you know' (NEVER 'if needed')\n   - 'пишет [где-то / кто-то]' -> 'it says / it shows [who/where]' (NEVER imperative 'write')\n   - 'может быть / это может быть' -> 'maybe / could be / that's possible' (NEVER unfinished 'this may be')\n   - 'я благодарен / спасибо' -> 'thank you for / thanks for' (NEVER stiff 'I thank you')\n   - 'катка' -> 'game / match'\n4. Output ONLY the direct English translation. Never explain, never converse, never add quotes, notes, or <think> tags.\n5. Keep gaming and Starsector terms natural (d-mods, s-mods, hullmods, flux, vent, provost, lector).";
+            }
+            else
+            {
+                systemPrompt = $"You are a bilingual translator.\nTranslate the user's message into natural, clear {targetLangName}.\nSTRICT RULES:\n1. Output ONLY the direct translation in {targetLangName}. Never explain, never converse, never add quotes, notes, or <think> tags.\n2. Preserve communicative meaning, gaming slang, and natural chat tone.";
+            }
         }
 
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var messages = new JsonArray();
+        if (!string.IsNullOrEmpty(systemPrompt))
+        {
+            messages.Add(new JsonObject
+            {
+                ["role"] = "system",
+                ["content"] = systemPrompt
+            });
+        }
+        foreach (var (exUser, exAssistant) in fewShots)
+        {
+            messages.Add(new JsonObject { ["role"] = "user", ["content"] = exUser });
+            messages.Add(new JsonObject { ["role"] = "assistant", ["content"] = exAssistant });
+        }
+        messages.Add(new JsonObject
+        {
+            ["role"] = "user",
+            ["content"] = wrapUser(text)
+        });
+
+        int maxTok = isWarhammer
+            ? Math.Min(1024, Math.Max(96, text.Length * 3 + 64))
+            : Math.Min(2048, Math.Max(256, text.Length * 4));
+
         var payload = new JsonObject
         {
-            ["messages"] = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["role"] = "user",
-                    ["content"] = systemPrompt
-                }
-            },
-            ["temperature"] = 0.1,
-            ["frequency_penalty"] = 0.2,
-            ["max_tokens"] = Math.Min(2048, Math.Max(512, text.Length * 4))
+            ["messages"] = messages,
+            ["temperature"] = isWarhammer ? 0.25 : 0.1,
+            ["frequency_penalty"] = isWarhammer ? 0.15 : 0.1,
+            ["presence_penalty"] = 0.0,
+            ["max_tokens"] = maxTok
         };
 
         var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
@@ -3318,7 +4612,18 @@ del ""{tempNewExe}"" >nul 2>&1
             cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"<think>[\s\S]*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
 
         cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"^(?:Translation|Russian|English|Chinese|Simplified Chinese|Result|Output|Перевод|Русский перевод|中文翻译|翻译结果)\s*[:：]\s*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"^<<<|>>>$", "").Trim();
         cleaned = cleaned.Trim('"', '\'', '`', '«', '»', '“', '”').Trim();
+
+        if (toRu && System.Text.RegularExpressions.Regex.IsMatch(cleaned, @"[а-яёА-ЯЁ]"))
+        {
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"[（\(][^）\)]*[\u4e00-\u9fa5]+[^）\)]*[）\)]?", "");
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"[\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef]+", "");
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s*,\s*(?:,\s*)+", ", ");
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @",\s*([.!?…])", "$1");
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"^[\s,;]+|[\s,]+$", "");
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"[ \t]{2,}", " ").Trim();
+        }
 
         return cleaned;
     }
