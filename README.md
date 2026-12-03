@@ -35,7 +35,7 @@
 - 🎮 **Two-Way Live Translation**: Incoming chat messages are translated in-place; messages you send are automatically translated to the target channel language upon pressing Enter.
 - 🧠 **Smart Local AI (Qwen 2.5 7B Instruct)**: High-speed GPU-accelerated local neural translation with gaming slang, gamer vocabulary, idiom adaptation, and tag protection.
 - ⚡ **Google Translate Mode**: Lightweight zero-VRAM mode requiring no local server or model download.
-- 🚀 **1-Click Discord Integration**: Instantly patches and preconfigures Discord via Vencord. Includes safe 1-click plugin removal to return Discord to vanilla state at any time.
+- 🛡️ **Safe 1-Click Discord Integration**: Creates an isolated **Translate AI** Vencord profile without touching your existing `%APPDATA%\Vencord` plugins, themes, or settings. Switch between **Current Vencord** and **Translate AI** at any time and remove only the AI profile when needed.
 - 🔄 **In-App Auto-Update**: Check and upgrade the program with one click directly from GitHub Releases without manual file copying.
 - 🌐 **Multilingual Interface**: Seamless switching between Russian, English, and Chinese.
 
@@ -43,7 +43,7 @@
 
 1. Download **[AI_Translator.exe](https://github.com/keltuze/AI-Translator/releases/latest/download/AI_Translator.exe)**.
 2. Run the application.
-3. Click **Install in Discord (1 Click)**.
+3. Open the **Discord** card and click **Install in Discord**. Your current Vencord stays untouched; the app creates a separate **Translate AI** profile.
 4. *(Optional)* Click **Download Model** to enable local neural translation with GPU acceleration.
 5. Launch Discord and enjoy seamless gaming chat translation!
 
