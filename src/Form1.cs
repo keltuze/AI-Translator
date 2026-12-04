@@ -29,7 +29,7 @@ public partial class Form1 : Form
 
     private const string ModelFilename = SmartModelFilename;
     private const long ExpectedModelBytes = SmartModelBytes;
-    public const string AppVersion = "v1.1.8";
+    public const string AppVersion = "v1.1.9";
     public const string GitHubRepo = "keltuze/AI-Translator";
 
     private readonly string _baseDir;
@@ -85,12 +85,8 @@ public partial class Form1 : Form
     private CheckBox _cbAutostart = null!;
     private Button _btnMinimize = null!;
     private Button _btnExit = null!;
-    private Label _lblAuthorFooter = null!;
-    private LinkLabel _lnkBoosty = null!;
-    private Label _lblVencordThanks = null!;
-    private LinkLabel _lnkVencord = null!;
-    private Label _lblRepoFooter = null!;
-    private LinkLabel _lnkRepo = null!;
+    private Button _btnAbout = null!;
+    private ToolStripMenuItem _menuItemAbout = null!;
     private Label _lblNotification = null!;
     private System.Windows.Forms.Timer _notificationTimer = null!;
 
@@ -143,9 +139,11 @@ public partial class Form1 : Form
         _trayMenu = new ContextMenuStrip();
         _menuItemToggle = new ToolStripMenuItem("▶ Запустить сервер (GPU / Vulkan)", null, (s, e) => ToggleServer());
         _menuItemShow = new ToolStripMenuItem("🌐 Панель управления", null, (s, e) => ShowWindow());
+        _menuItemAbout = new ToolStripMenuItem("ℹ О программе", null, (s, e) => ShowAbout());
         _menuItemExit = new ToolStripMenuItem("❌ Выход", null, (s, e) => FullExit());
 
         _trayMenu.Items.Add(_menuItemShow);
+        _trayMenu.Items.Add(_menuItemAbout);
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(_menuItemToggle);
         _trayMenu.Items.Add(new ToolStripSeparator());
@@ -861,160 +859,25 @@ public partial class Form1 : Form
             AutoSize = true
         };
 
-        var pnlCredits = new FlowLayoutPanel
+        _btnAbout = new Button
         {
-            Location = new Point(0, 46),
-            Size = new Size(740, 22),
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoSize = true,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty
-        };
-
-        _lblAuthorFooter = new Label
-        {
-            Text = "Автор: KelTuze (Discord: @keltuze) • ",
-            Font = new Font("Segoe UI", 8.5f),
-            ForeColor = Color.FromArgb(160, 165, 175),
-            AutoSize = true,
-            Margin = new Padding(0, 1, 0, 0),
+            Text = "ⓘ О программе",
+            Font = new Font("Segoe UI", 8.6f),
+            BackColor = Color.FromArgb(55, 60, 68),
+            ForeColor = Color.FromArgb(200, 205, 215),
+            FlatStyle = FlatStyle.Flat,
+            Size = new Size(148, 30),
+            Location = new Point(0, 52),
             Cursor = Cursors.Hand
         };
-        _lblAuthorFooter.Click += (s, e) =>
-        {
-            try
-            {
-                Clipboard.SetText("keltuze");
-                ShowNotification(_currentLang == "zh" ? "作者 Discord: keltuze 已复制到剪贴板！" : _currentLang == "en" ? "Author discord: keltuze copied to clipboard!" : "Ник автора keltuze скопирован в буфер обмена!");
-            }
-            catch { }
-        };
-
-        _lnkBoosty = new LinkLabel
-        {
-            Text = "Отблагодарить: boosty.to/keltuze",
-            Font = new Font("Segoe UI", 8.5f),
-            LinkColor = Color.FromArgb(249, 115, 22),
-            ActiveLinkColor = Color.FromArgb(251, 146, 60),
-            VisitedLinkColor = Color.FromArgb(249, 115, 22),
-            AutoSize = true,
-            Margin = new Padding(0, 1, 0, 0),
-            Cursor = Cursors.Hand
-        };
-        _lnkBoosty.LinkClicked += (s, e) =>
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo { FileName = "https://boosty.to/keltuze", UseShellExecute = true });
-            }
-            catch { }
-        };
-
-        pnlCredits.Controls.Add(_lblAuthorFooter);
-        pnlCredits.Controls.Add(_lnkBoosty);
-
-        var pnlVencordCredits = new FlowLayoutPanel
-        {
-            Location = new Point(0, 64),
-            Size = new Size(740, 20),
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoSize = true,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty
-        };
-
-        _lblVencordThanks = new Label
-        {
-            Text = "Благодарность: интеграция работает на базе ",
-            Font = new Font("Segoe UI", 8.2f),
-            ForeColor = Color.FromArgb(140, 145, 155),
-            AutoSize = true,
-            Margin = new Padding(0, 1, 0, 0)
-        };
-
-        _lnkVencord = new LinkLabel
-        {
-            Text = "Vencord (github.com/Vendicated/Vencord)",
-            Font = new Font("Segoe UI", 8.2f),
-            LinkColor = Color.FromArgb(96, 165, 250),
-            ActiveLinkColor = Color.FromArgb(147, 197, 253),
-            VisitedLinkColor = Color.FromArgb(96, 165, 250),
-            AutoSize = true,
-            Margin = new Padding(0, 1, 0, 0),
-            Cursor = Cursors.Hand
-        };
-        _lnkVencord.LinkClicked += (s, e) =>
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "https://github.com/Vendicated/Vencord",
-                    UseShellExecute = true
-                });
-            }
-            catch { }
-        };
-
-        pnlVencordCredits.Controls.Add(_lblVencordThanks);
-        pnlVencordCredits.Controls.Add(_lnkVencord);
-
-        var pnlRepoCredits = new FlowLayoutPanel
-        {
-            Location = new Point(0, 82),
-            Size = new Size(740, 20),
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoSize = true,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty
-        };
-
-        _lblRepoFooter = new Label
-        {
-            Text = "Проект на GitHub (скачать свежую версию): ",
-            Font = new Font("Segoe UI", 8.2f),
-            ForeColor = Color.FromArgb(140, 145, 155),
-            AutoSize = true,
-            Margin = new Padding(0, 1, 0, 0)
-        };
-
-        _lnkRepo = new LinkLabel
-        {
-            Text = "github.com/keltuze/AI-Translator",
-            Font = new Font("Segoe UI", 8.2f),
-            LinkColor = Color.FromArgb(96, 165, 250),
-            ActiveLinkColor = Color.FromArgb(147, 197, 253),
-            VisitedLinkColor = Color.FromArgb(96, 165, 250),
-            AutoSize = true,
-            Margin = new Padding(0, 1, 0, 0),
-            Cursor = Cursors.Hand
-        };
-        _lnkRepo.LinkClicked += (s, e) =>
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "https://github.com/keltuze/AI-Translator",
-                    UseShellExecute = true
-                });
-            }
-            catch { }
-        };
-
-        pnlRepoCredits.Controls.Add(_lblRepoFooter);
-        pnlRepoCredits.Controls.Add(_lnkRepo);
+        _btnAbout.FlatAppearance.BorderSize = 0;
+        _btnAbout.Click += (s, e) => ShowAbout();
 
         bottomPanel.Controls.Add(_cbAutostart);
         bottomPanel.Controls.Add(_btnMinimize);
         bottomPanel.Controls.Add(_btnExit);
         bottomPanel.Controls.Add(_lblNotification);
-        bottomPanel.Controls.Add(pnlCredits);
-        bottomPanel.Controls.Add(pnlVencordCredits);
-        bottomPanel.Controls.Add(pnlRepoCredits);
+        bottomPanel.Controls.Add(_btnAbout);
         mainPanel.Controls.Add(bottomPanel, 0, 5);
 
         ApplyLanguage();
@@ -1163,26 +1026,15 @@ public partial class Form1 : Form
                        zh ? "退出" :
                             "Exit";
 
-        _lblAuthorFooter.Text = ru ? "Автор: KelTuze (Discord: @keltuze) • " :
-                               zh ? "作者: KelTuze (Discord: @keltuze) • " :
-                                    "Author: KelTuze (Discord: @keltuze) • ";
-
-        _lnkBoosty.Text = ru ? "Отблагодарить: boosty.to/keltuze" :
-                         zh ? "赞助支持: boosty.to/keltuze" :
-                              "Support: boosty.to/keltuze";
-
-        _lblVencordThanks.Text = ru ? "Благодарность: интеграция работает на базе " :
-                                 zh ? "特别致谢: Discord 整合基于开源项目 " :
-                                      "Special thanks: Discord integration built on ";
-
-        _lblRepoFooter.Text = ru ? "Проект на GitHub (скачать свежую версию): " :
-                              zh ? "GitHub 开源主页 (下载最新版本): " :
-                                   "GitHub Project (download latest version): ";
+        _btnAbout.Text = ru ? "ⓘ О программе" :
+                         zh ? "ⓘ 关于" :
+                              "ⓘ About";
 
         UpdateSidePanelTexts();
 
         // Tray menu
         _menuItemShow.Text = ru ? "🌐 Панель управления" : zh ? "🌐 控制面板" : "🌐 Control Panel";
+        _menuItemAbout.Text = ru ? "ℹ О программе" : zh ? "ℹ 关于" : "ℹ About";
         _menuItemExit.Text = ru ? "❌ Выход" : zh ? "❌ 退出" : "❌ Exit";
         _menuItemToggle.Text = _isServerHealthy ?
             (ru ? "⏹ Остановить сервер (VRAM)" : zh ? "⏹ 停止服务器 (释放显存)" : "⏹ Stop Server (VRAM)") :
@@ -1212,6 +1064,22 @@ public partial class Form1 : Form
             Padding = new Padding(12),
             Margin = new Padding(0, 0, 0, 8)
         };
+    }
+
+    private void ShowAbout()
+    {
+        try
+        {
+            using var about = new AboutForm(_currentLang, AppVersion, GitHubRepo);
+            if (Visible)
+                about.ShowDialog(this);
+            else
+                about.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            Program.Log($"ShowAbout failed: {ex}");
+        }
     }
 
     private void ShowNotification(string message)
