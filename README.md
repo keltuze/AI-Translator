@@ -47,6 +47,15 @@
 4. *(Optional)* Click **Download Model** to enable local neural translation with GPU acceleration.
 5. Launch Discord and enjoy seamless gaming chat translation!
 
+## 📄 License
+
+AI Translator is released under the **Apache License 2.0** — see [LICENSE](LICENSE).
+You may use, modify and redistribute the app, including commercially, as long as
+you keep the copyright notice. The app is free; donations are voluntary.
+
+Third-party components keep their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The bundled Vencord build is GPL-3.0, llama.cpp is MIT, and the AI models are Apache-2.0.
+
 ---
 
 <p align="center">
