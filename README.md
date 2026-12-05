@@ -29,6 +29,20 @@
 
 ---
 
+## 🆕 What's new in v1.2.0
+
+- 🪟 **Redesigned window** — a compact single-screen layout with a clear status card and one primary action per row.
+- 🔀 **"On this PC / Google" switch** — the app explains the trade-off in plain words: local AI is private and offline but needs a model; Google works instantly but needs internet.
+- 🧭 **First-run wizard** — pick the mode and languages in one step. Skippable, and can be reopened from the ⚙️ menu.
+- 🎯 **Honest statuses** — "Start" stays disabled and says "Model required" until a model is downloaded.
+- 🔔 **Toasts and tidy menus** — notifications float at the bottom; destructive actions live in the "⋯" menu.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/keltuze/AI-Translator/main/docs/wizard.png" alt="First-run wizard" width="360"/>
+  &nbsp;&nbsp;
+  <img src="https://raw.githubusercontent.com/keltuze/AI-Translator/main/docs/google.png" alt="Google mode" width="360"/>
+</p>
+
 ## ⚡ Highlights
 
 - 📝 **Quick Translate Flyout Panel**: Convenient slide-out sidebar for on-the-fly text translation, auto-language detection, one-click copy, and automatic debounced auto-translate.
@@ -42,9 +56,9 @@
 ## 🚀 Quick Start
 
 1. Download **[AI_Translator.exe](https://github.com/keltuze/AI-Translator/releases/latest/download/AI_Translator.exe)**.
-2. Run the application.
-3. Open the **Discord** card and click **Install in Discord**. Your current Vencord stays untouched; the app creates a separate **Translate AI** profile.
-4. *(Optional)* Click **Download Model** to enable local neural translation with GPU acceleration.
+2. Run the application. On first launch the wizard asks **"How should it translate?"** — pick **On this PC** (private, offline, needs a model) or **Google** (instant, needs internet), then choose your languages.
+3. Open the **Discord · Translate AI** row and click **Check plugin**. Your current Vencord stays untouched; the app creates a separate **Translate AI** profile.
+4. *(Local AI only)* In the **Model** row click **Download model** to fetch Qwen 2.5 7B (~4.4 GB), then click **Start** in the **Engine** row.
 5. Launch Discord and enjoy seamless gaming chat translation!
 
 ## 📄 License
