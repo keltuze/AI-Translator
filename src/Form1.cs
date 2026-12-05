@@ -29,7 +29,7 @@ public partial class Form1 : Form
 
     private const string ModelFilename = SmartModelFilename;
     private const long ExpectedModelBytes = SmartModelBytes;
-    public const string AppVersion = "v1.1.9";
+    public const string AppVersion = "v1.2.0";
     public const string GitHubRepo = "keltuze/AI-Translator";
 
     private readonly string _baseDir;
@@ -158,6 +158,7 @@ public partial class Form1 : Form
         };
         _notifyIcon.DoubleClick += (s, e) => ShowWindow();
 
+        BuildLegacyUi();
         BuildModernUi();
 
         _healthTimer = new System.Windows.Forms.Timer { Interval = 1500 };
@@ -217,6 +218,12 @@ public partial class Form1 : Form
                 Opacity = 1;
                 break;
             }
+        }
+
+        if (_wizardPending && Visible)
+        {
+            _wizardPending = false;
+            ShowMWelcome();
         }
     }
 
@@ -379,7 +386,7 @@ public partial class Form1 : Form
         return icon;
     }
 
-    private void BuildModernUi()
+    private void BuildLegacyUi()
     {
         Text = "AI Translator Control Center";
         Size = new Size(800, 775);
@@ -406,8 +413,7 @@ public partial class Form1 : Form
         mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 160)); // Usage memo
         mainPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 108)); // Bottom bar
         CreateSideTranslatorPanel();
-        Controls.Add(mainPanel);
-        Controls.Add(_pnlSideTranslator);
+        // legacy controls stay unparented: the modern shell is the visible UI
 
         // 1. Header
         var headerPanel = new Panel { Dock = DockStyle.Fill };
@@ -1039,6 +1045,19 @@ public partial class Form1 : Form
         _menuItemToggle.Text = _isServerHealthy ?
             (ru ? "⏹ Остановить сервер (VRAM)" : zh ? "⏹ 停止服务器 (释放显存)" : "⏹ Stop Server (VRAM)") :
             (ru ? "▶ Запустить сервер (GPU / Vulkan)" : zh ? "▶ 启动服务器 (GPU / Vulkan)" : "▶ Start Server (GPU / Vulkan)");
+
+        if (_modernReady)
+        {
+            _mSegLang.SelectedIndex = _currentLang == "en" ? 1 : _currentLang == "zh" ? 2 : 0;
+            _mChkStart.Text = ru ? "Запускать свёрнутым в трей" : zh ? "启动时最小化到托盘" : "Start minimized to tray";
+            _mBtnAbout.Text = ru ? "О программе" : zh ? "关于" : "About";
+            _mBtnUpdates.Text = ru ? "Проверить обновления" : zh ? "检查更新" : "Check for updates";
+            _mBtnTray.Text = ru ? "Свернуть в трей" : zh ? "最小化到托盘" : "Minimize to tray";
+            _mBtnExit.Text = ru ? "Выход" : zh ? "退出" : "Exit";
+            ApplyModeUi();
+            LayoutModern();
+            RefreshModernState();
+        }
     }
 
     private static void UpdateLangBtnStyle(Button btn, bool isActive)
@@ -1087,6 +1106,8 @@ public partial class Form1 : Form
         _lblNotification.Text = message;
         _notificationTimer.Stop();
         _notificationTimer.Start();
+        if (IsHandleCreated && !IsDisposed)
+            ToastM(message);
     }
 
     private async Task CheckHealthAsync()
@@ -1148,6 +1169,8 @@ public partial class Form1 : Form
             _notifyIcon.Icon = CreateCircleIcon(false);
             _notifyIcon.Text = "AI Translator: Stopped";
         }
+
+        RefreshModernState();
     }
 
     private void ToggleServer()
@@ -1189,6 +1212,14 @@ public partial class Form1 : Form
 
     private void StartServer()
     {
+        if (_isGoogleMode)
+        {
+            ShowNotification(_currentLang == "zh" ? "当前为 Google 模式：无需本地引擎。" :
+                             _currentLang == "en" ? "Google mode is on: no local engine is needed." :
+                                                    "Включён режим Google: локальный движок не нужен.");
+            return;
+        }
+
         EnsureEngineExtracted();
         string engineExe = Path.Combine(_baseDir, "engine", "llama-server.exe");
         if (!File.Exists(engineExe))
@@ -1448,6 +1479,7 @@ public partial class Form1 : Form
                     "💡 For Google Translate: just click this install button! No need to download the model or run the server.");
 
         UpdateDiscordButtonStates();
+        RefreshModernState();
     }
 
     private string FormatDiscordProfileItem(VencordProfileInfo profile)
@@ -2649,6 +2681,8 @@ public partial class Form1 : Form
             _btnDeleteModel.Visible = false;
             _btnQuickSwitch.Visible = false;
         }
+
+        RefreshModernState();
     }
 
     private void OpenModelFolder()
@@ -2812,6 +2846,11 @@ public partial class Form1 : Form
                     string val = l.GetString() ?? "";
                     if (val == "en" || val == "zh" || val == "ru")
                         _currentLang = val;
+                }
+                if (doc.RootElement.TryGetProperty("google_mode", out var gm) &&
+                    (gm.ValueKind == JsonValueKind.True || gm.ValueKind == JsonValueKind.False))
+                {
+                    _isGoogleMode = gm.GetBoolean();
                 }
             }
             catch { }
@@ -3623,6 +3662,13 @@ del ""{tempNewExe}"" >nul 2>&1
         _btnWarhammerMode.FlatAppearance.BorderSize = 0;
         _btnWarhammerMode.Click += (s, e) =>
         {
+            if (_isGoogleMode)
+            {
+                ShowNotification(_currentLang == "zh" ? "Warhammer 仅在本机 AI 模式下可用。" :
+                                 _currentLang == "en" ? "Warhammer works only with local AI." :
+                                                        "Warhammer работает только с ИИ на компьютере.");
+                return;
+            }
             _isWarhammerModeEnabled = !_isWarhammerModeEnabled;
             UpdateWarhammerButtonStyle();
 
@@ -3834,6 +3880,15 @@ del ""{tempNewExe}"" >nul 2>&1
 
     private void UpdateWarhammerButtonStyle()
     {
+        if (_btnWarhammerMode != null && _isGoogleMode)
+        {
+            _btnWarhammerMode.BackColor = Color.FromArgb(38, 40, 45);
+            _btnWarhammerMode.ForeColor = Color.FromArgb(112, 118, 130);
+            _btnWarhammerMode.Text = _currentLang == "zh" ? "Warhammer · 仅本机 AI" :
+                                     _currentLang == "en" ? "Warhammer · local AI only" :
+                                                            "Warhammer · только на ПК";
+            return;
+        }
         if (_btnWarhammerMode == null) return;
         bool ru = _currentLang == "ru";
         bool zh = _currentLang == "zh";
@@ -3993,23 +4048,21 @@ del ""{tempNewExe}"" >nul 2>&1
     {
         if (!_isSidePanelOpen)
         {
-            _savedFormLeft = this.Left;
-            var screen = Screen.FromControl(this).WorkingArea;
-            int newLeft = this.Left - SidePanelWidth;
-            if (newLeft < screen.Left)
-                newLeft = screen.Left;
-
             this.SuspendLayout();
+            _savedFormLeft = this.Left;
             _pnlSideTranslator.Visible = true;
-            this.Left = newLeft;
-            this.Width = BaseFormWidth + SidePanelWidth;
             _isSidePanelOpen = true;
+            ClientSize = new Size(MOpenW, ClientSize.Height);
+
+            var screen = Screen.FromControl(this).WorkingArea;
+            if (Right > screen.Right)
+                Left = Math.Max(screen.Left, screen.Right - Width);
 
             UpdateSidePanelTexts();
-            _btnToggleSidePanel.Text = _currentLang switch { "zh" => "▶ 隐藏面板", "en" => "▶ Hide Manual", _ => "▶ Скрыть переводчик" };
-            _btnToggleSidePanel.BackColor = Color.FromArgb(79, 70, 229);
+            LayoutModern();
 
             this.ResumeLayout(true);
+            RefreshModernState();
             _txtSideInput.Focus();
         }
         else
@@ -4059,20 +4112,20 @@ del ""{tempNewExe}"" >nul 2>&1
         if (_btnToggleOutputMode != null) _btnToggleOutputMode.Visible = false;
         _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" };
 
-        // 3. Hide side panel and restore exact form size and screen position
+        // 3. Hide side panel and restore the compact width
         _pnlSideTranslator.Visible = false;
-        this.Width = BaseFormWidth;
+        ClientSize = new Size(MClosedW, ClientSize.Height);
 
         var screen = Screen.FromControl(this).WorkingArea;
-        int targetLeft = _savedFormLeft >= 0 ? _savedFormLeft : (this.Left + SidePanelWidth);
-        if (targetLeft + BaseFormWidth > screen.Right)
-            targetLeft = screen.Right - BaseFormWidth;
+        int targetLeft = _savedFormLeft >= 0 ? _savedFormLeft : Left;
+        if (targetLeft + Width > screen.Right)
+            targetLeft = screen.Right - Width;
         if (targetLeft < screen.Left)
             targetLeft = screen.Left;
-        this.Left = targetLeft;
+        Left = targetLeft;
 
-        _btnToggleSidePanel.Text = _currentLang switch { "zh" => "◀ 手动翻译", "en" => "◀ Manual Translate", _ => "◀ Ручной перевод" };
-        _btnToggleSidePanel.BackColor = Color.FromArgb(55, 60, 68);
+        LayoutModern();
+        RefreshModernState();
 
         this.ResumeLayout(true);
 
