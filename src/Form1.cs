@@ -230,6 +230,7 @@ public partial class Form1 : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         Program.Log($"Form1 OnFormClosing: CloseReason={e.CloseReason}, isExiting={_isExiting}");
+        SaveModernWindowState();
         if (!_isExiting && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
@@ -3886,9 +3887,9 @@ del ""{tempNewExe}"" >nul 2>&1
         {
             _btnWarhammerMode.BackColor = Color.FromArgb(38, 40, 45);
             _btnWarhammerMode.ForeColor = Color.FromArgb(112, 118, 130);
-            _btnWarhammerMode.Text = _currentLang == "zh" ? "Warhammer · 仅本机 AI" :
-                                     _currentLang == "en" ? "Warhammer · local AI only" :
-                                                            "Warhammer · только на ПК";
+            _btnWarhammerMode.Text = _currentLang == "zh" ? "Warhammer · 本机" :
+                                     _currentLang == "en" ? "Warhammer · PC" :
+                                                            "Warhammer · ПК";
             return;
         }
         if (_btnWarhammerMode == null) return;
@@ -4054,7 +4055,13 @@ del ""{tempNewExe}"" >nul 2>&1
             _savedFormLeft = this.Left;
             _pnlSideTranslator.Visible = true;
             _isSidePanelOpen = true;
-            ClientSize = new Size(MOpenW, ClientSize.Height);
+
+            var work = Screen.FromControl(this).WorkingArea;
+            int minOpenW = MClosedW + _sideW + 16;
+            int targetW = Math.Max(ClientSize.Width, Math.Min(minOpenW, work.Width));
+            _autoAddedW = targetW - ClientSize.Width;
+            if (_autoAddedW > 0)
+                ClientSize = new Size(targetW, ClientSize.Height);
 
             var screen = Screen.FromControl(this).WorkingArea;
             if (Right > screen.Right)
@@ -4064,6 +4071,7 @@ del ""{tempNewExe}"" >nul 2>&1
             LayoutModern();
 
             this.ResumeLayout(true);
+            ForceRedraw();
             RefreshModernState();
             _txtSideInput.Focus();
         }
@@ -4116,7 +4124,11 @@ del ""{tempNewExe}"" >nul 2>&1
 
         // 3. Hide side panel and restore the compact width
         _pnlSideTranslator.Visible = false;
-        ClientSize = new Size(MClosedW, ClientSize.Height);
+        if (_autoAddedW > 0)
+        {
+            ClientSize = new Size(Math.Max(MMinClosedW, ClientSize.Width - _autoAddedW), ClientSize.Height);
+            _autoAddedW = 0;
+        }
 
         var screen = Screen.FromControl(this).WorkingArea;
         int targetLeft = _savedFormLeft >= 0 ? _savedFormLeft : Left;
@@ -4127,6 +4139,7 @@ del ""{tempNewExe}"" >nul 2>&1
         Left = targetLeft;
 
         LayoutModern();
+        ForceRedraw();
         RefreshModernState();
 
         this.ResumeLayout(true);
