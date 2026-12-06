@@ -41,6 +41,8 @@ public partial class Form1
     private bool _isGoogleMode;
     private bool _wizardPending;
     private bool _modernReady;
+    private bool _engineProbeResult;
+    private long _engineProbeAt = -10000;
 
     // ---------------------------------------------------------------- controls
 
@@ -387,8 +389,7 @@ public partial class Form1
         {
             if (_isGoogleMode) { ToastM(T("В режиме Google движок не нужен", "Google mode needs no local engine", "Google 模式无需本地引擎")); return; }
 
-            bool starting = false;
-            try { starting = !_isServerHealthy && Process.GetProcessesByName("llama-server").Length > 0; } catch { }
+            bool starting = !_isServerHealthy && EngineProcessRunning();
             if (starting) { StopServer(); return; }
 
             ToggleServer();
@@ -1113,7 +1114,7 @@ public partial class Form1
                 SyncMWelcomeLanguages();
             });
         }
-        menu.Show(anchor, new Point(0, anchor.Height + 4));
+        ShowMMenu(menu, anchor, new Point(0, anchor.Height + 4));
     }
 
     // ---------------------------------------------------------------- mode
@@ -1164,6 +1165,17 @@ public partial class Form1
     }
 
     // ---------------------------------------------------------------- refresh
+
+    // Enumerating processes is expensive; the 400 ms UI sync only needs a fresh
+    // answer every couple of seconds.
+    private bool EngineProcessRunning()
+    {
+        long now = Environment.TickCount64;
+        if (now - _engineProbeAt < 2000) return _engineProbeResult;
+        _engineProbeAt = now;
+        _engineProbeResult = IsProcessRunning("llama-server");
+        return _engineProbeResult;
+    }
 
     private void RefreshModernState()
     {
@@ -1245,8 +1257,7 @@ public partial class Form1
         }
 
         // engine row
-        bool engineStarting = false;
-        try { engineStarting = !_isServerHealthy && Process.GetProcessesByName("llama-server").Length > 0; } catch { }
+        bool engineStarting = !_isServerHealthy && EngineProcessRunning();
 
         if (_isGoogleMode)
         {
@@ -1553,7 +1564,7 @@ public partial class Form1
         {
             string path = Path.Combine(_baseDir, "README.txt");
             if (File.Exists(path))
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
             else
                 ShowAbout();
         }
@@ -1570,11 +1581,32 @@ public partial class Form1
             ForeColor = Pal.Text,
             ShowImageMargin = false,
             ShowCheckMargin = false,
-            Font = new Font("Segoe UI", 9.2f),
+            Font = UiFonts.Get(9.2f),
             Renderer = new ToolStripProfessionalRenderer(new DarkMenuColors()) { RoundedEdges = false },
             Padding = new Padding(4),
             MinimumSize = new Size(210, 0)
         };
+    }
+
+    private void ShowMMenu(ContextMenuStrip menu, Control anchor, Point offset)
+    {
+        // ContextMenuStrip owns a native window; without disposal every open
+        // leaves USER handles behind until the GC eventually finalizes it.
+        menu.Closed += (_, _) =>
+        {
+            try
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    if (!menu.IsDisposed) menu.Dispose();
+                }));
+            }
+            catch
+            {
+                menu.Dispose();
+            }
+        };
+        menu.Show(anchor, offset);
     }
 
     private static void MAddItem(ContextMenuStrip menu, string text, Action action, bool danger = false)
@@ -1597,13 +1629,13 @@ public partial class Form1
         MAddItem(menu, T("Проверить обновления", "Check for updates", "检查更新"), () => CheckForUpdates(isManualClick: true));
         MAddItem(menu, T("Открыть папку программы", "Open program folder", "打开程序文件夹"), () =>
         {
-            try { Process.Start(new ProcessStartInfo(_baseDir) { UseShellExecute = true }); } catch { }
+            try { Process.Start(new ProcessStartInfo(_baseDir) { UseShellExecute = true })?.Dispose(); } catch { }
         });
         MAddItem(menu, T("Мастер первого запуска", "First-run wizard", "首次启动向导"), ShowMWelcome);
         MAddItem(menu, T("О программе", "About", "关于"), ShowAbout);
         MAddSeparator(menu);
         MAddItem(menu, T("Выход", "Exit", "退出"), FullExit);
-        menu.Show(_mBtnGear, new Point(-140, _mBtnGear.Height + 6));
+        ShowMMenu(menu, _mBtnGear, new Point(-140, _mBtnGear.Height + 6));
     }
 
     private void ShowMModelMenu()
@@ -1625,7 +1657,7 @@ public partial class Form1
             MAddItem(menu, T("Приостановить загрузку", "Pause download", "暂停下载"), CancelDownload);
         }
 
-        menu.Show(_mBtnModelMore, new Point(-170, _mBtnModelMore.Height + 4));
+        ShowMMenu(menu, _mBtnModelMore, new Point(-170, _mBtnModelMore.Height + 4));
     }
 
     private void ShowMDiscordMenu()
@@ -1652,7 +1684,7 @@ public partial class Form1
             MAddItem(menu, T("Удалить из Discord…", "Remove from Discord…", "从 Discord 移除…"), DeleteSelectedDiscordProfile, danger: true);
         }
 
-        menu.Show(_mBtnDiscordMore, new Point(-170, _mBtnDiscordMore.Height + 4));
+        ShowMMenu(menu, _mBtnDiscordMore, new Point(-170, _mBtnDiscordMore.Height + 4));
     }
 
     private void ShowMProfileMenu()
@@ -1669,7 +1701,7 @@ public partial class Form1
                 RefreshModernState();
             });
         }
-        menu.Show(_mBtnProfile, new Point(0, _mBtnProfile.Height + 4));
+        ShowMMenu(menu, _mBtnProfile, new Point(0, _mBtnProfile.Height + 4));
     }
 
     // ---------------------------------------------------------------- styling helpers
