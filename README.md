@@ -29,6 +29,14 @@
 
 ---
 
+## 🆕 What's new in v1.2.3
+
+- 🧹 **No GDI growth while dragging** — splitter fonts are created once instead of on every mouse step.
+- 🪟 **Menus release their handles** — 100 consecutive opens keep GDI/USER counts flat.
+- 🖼️ **Image translation cleans up** — text-formatting objects and discarded bitmaps are freed.
+- ⏱️ **Lighter background work** — process checks run every 2 s instead of every 400 ms.
+- 🔔 **Cached tray icons** — no new icon handle per state change.
+
 ## 🆕 What's new in v1.2.2
 
 - 🖱️ **Panel follows the cursor** — dragging the divider changes the width one-to-one, without lag or jumps.
