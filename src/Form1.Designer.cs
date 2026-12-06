@@ -10,6 +10,11 @@ partial class Form1
         {
             components.Dispose();
         }
+        if (disposing)
+        {
+            _iconIdle?.Dispose();
+            _iconActive?.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
