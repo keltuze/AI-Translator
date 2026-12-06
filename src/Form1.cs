@@ -29,7 +29,7 @@ public partial class Form1 : Form
 
     private const string ModelFilename = SmartModelFilename;
     private const long ExpectedModelBytes = SmartModelBytes;
-    public const string AppVersion = "v1.2.2";
+    public const string AppVersion = "v1.2.3";
     public const string GitHubRepo = "keltuze/AI-Translator";
 
     private readonly string _baseDir;
@@ -122,6 +122,8 @@ public partial class Form1 : Form
     private PictureBox _picSideOutput = null!;
     private Bitmap? _lastTranslatedImage;
     private Label _lblSideHint = null!;
+    private readonly Icon _iconIdle;
+    private readonly Icon _iconActive;
 
     public Form1()
     {
@@ -136,6 +138,10 @@ public partial class Form1 : Form
         _httpClient = new HttpClient { Timeout = TimeSpan.FromMilliseconds(800) };
 
         // Tray Menu & NotifyIcon
+        // Two cached icons: changing the tray icon per health transition used to
+        // allocate a fresh icon handle and leave the old one behind.
+        _iconIdle = CreateCircleIcon(false);
+        _iconActive = CreateCircleIcon(true);
         _trayMenu = new ContextMenuStrip();
         _menuItemToggle = new ToolStripMenuItem("▶ Запустить сервер (GPU / Vulkan)", null, (s, e) => ToggleServer());
         _menuItemShow = new ToolStripMenuItem("🌐 Панель управления", null, (s, e) => ShowWindow());
@@ -154,7 +160,7 @@ public partial class Form1 : Form
             Text = "AI Translator (Остановлен)",
             ContextMenuStrip = _trayMenu,
             Visible = true,
-            Icon = CreateCircleIcon(false)
+            Icon = _iconIdle
         };
         _notifyIcon.DoubleClick += (s, e) => ShowWindow();
 
@@ -385,6 +391,28 @@ public partial class Form1 : Form
         var icon = (Icon)tempIcon.Clone();
         DestroyIcon(hIcon);
         return icon;
+    }
+
+    // Process objects returned by GetProcessesByName own a native handle and must
+    // be disposed; otherwise the handles pile up between GC runs.
+    internal static bool IsProcessRunning(string name)
+    {
+        try
+        {
+            var procs = Process.GetProcessesByName(name);
+            try
+            {
+                return procs.Length > 0;
+            }
+            finally
+            {
+                foreach (var proc in procs) proc.Dispose();
+            }
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void BuildLegacyUi()
@@ -1159,7 +1187,7 @@ public partial class Form1 : Form
             _btnServerToggle.Text = ru ? "⏹ Остановить сервер" : zh ? "⏹ 停止服务器" : "⏹ Stop Server";
             _btnServerToggle.BackColor = Color.FromArgb(239, 68, 68);
             _menuItemToggle.Text = ru ? "⏹ Остановить сервер (VRAM)" : zh ? "⏹ 停止服务器 (释放显存)" : "⏹ Stop Server (VRAM)";
-            _notifyIcon.Icon = CreateCircleIcon(true);
+            _notifyIcon.Icon = _iconActive;
             _notifyIcon.Text = "AI Translator: Active";
         }
         else
@@ -1171,7 +1199,7 @@ public partial class Form1 : Form
             _btnServerToggle.Text = ru ? "▶ Запустить сервер" : zh ? "▶ 启动服务器" : "▶ Start Server";
             _btnServerToggle.BackColor = Color.FromArgb(34, 197, 94);
             _menuItemToggle.Text = ru ? "▶ Запустить сервер (GPU / Vulkan)" : zh ? "▶ 启动服务器 (GPU / Vulkan)" : "▶ Start Server (GPU / Vulkan)";
-            _notifyIcon.Icon = CreateCircleIcon(false);
+            _notifyIcon.Icon = _iconIdle;
             _notifyIcon.Text = "AI Translator: Stopped";
         }
 
@@ -1240,7 +1268,7 @@ public partial class Form1 : Form
             return;
         }
 
-        if (Process.GetProcessesByName("llama-server").Length > 0)
+        if (IsProcessRunning("llama-server"))
         {
             ShowNotification(_currentLang == "zh" ? "本地 AI 服务已在运行或正在加载中..." :
                              _currentLang == "en" ? "Server is already starting or running..." :
@@ -1721,7 +1749,7 @@ public partial class Form1 : Form
             if (needsKill)
             {
                 bool wasRunning = false;
-                try { wasRunning = Process.GetProcessesByName("Discord").Length > 0; } catch { }
+                try { wasRunning = IsProcessRunning("Discord"); } catch { }
 
                 KillDiscordAndWait();
 
@@ -1927,7 +1955,7 @@ public partial class Form1 : Form
         try
         {
             bool wasRunning = false;
-            try { wasRunning = Process.GetProcessesByName("Discord").Length > 0; } catch { }
+            try { wasRunning = IsProcessRunning("Discord"); } catch { }
 
             KillDiscordAndWait();
             VencordProfiles.SetActive(id);
@@ -1981,7 +2009,7 @@ public partial class Form1 : Form
 
         bool wasActive = VencordProfiles.GetActive() == VencordProfiles.AiId;
         bool wasRunning = false;
-        try { wasRunning = Process.GetProcessesByName("Discord").Length > 0; } catch { }
+        try { wasRunning = IsProcessRunning("Discord"); } catch { }
 
         try
         {
@@ -2444,7 +2472,7 @@ public partial class Form1 : Form
         {
             try
             {
-                if (Process.GetProcessesByName("Discord").Length == 0)
+                if (!IsProcessRunning("Discord"))
                     break;
             }
             catch { break; }
@@ -2463,7 +2491,7 @@ public partial class Form1 : Form
             string updateExe = Path.Combine(discordDir, "Update.exe");
             if (File.Exists(updateExe))
             {
-                Process.Start(new ProcessStartInfo
+                using var discordProc = Process.Start(new ProcessStartInfo
                 {
                     FileName = updateExe,
                     Arguments = "--processStart Discord.exe",
@@ -2480,7 +2508,7 @@ public partial class Form1 : Form
                 string exe = Path.Combine(appDirs[i], "Discord.exe");
                 if (File.Exists(exe))
                 {
-                    Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true });
+                    Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true })?.Dispose();
                     return;
                 }
             }
@@ -2701,7 +2729,7 @@ public partial class Form1 : Form
 
             if (File.Exists(path))
             {
-                Process.Start(new ProcessStartInfo
+                using var explorerProc = Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
                     Arguments = $"/select,\"{path}\"",
@@ -2710,7 +2738,7 @@ public partial class Form1 : Form
             }
             else
             {
-                Process.Start(new ProcessStartInfo
+                using var explorerProc2 = Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
                     Arguments = $"\"{modelsDir}\"",
@@ -3307,7 +3335,7 @@ del ""{tempNewExe}"" >nul 2>&1
 ";
             File.WriteAllText(updaterScript, batContent, new UTF8Encoding(false));
 
-            Process.Start(new ProcessStartInfo
+            using var updaterProc = Process.Start(new ProcessStartInfo
             {
                 FileName = updaterScript,
                 UseShellExecute = true,
@@ -3840,7 +3868,7 @@ del ""{tempNewExe}"" >nul 2>&1
                 {
                     string tmp = Path.Combine(Path.GetTempPath(), $"translated_screenshot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
                     _lastTranslatedImage.Save(tmp, ImageFormat.Png);
-                    Process.Start(new ProcessStartInfo(tmp) { UseShellExecute = true });
+                    Process.Start(new ProcessStartInfo(tmp) { UseShellExecute = true })?.Dispose();
                 }
                 catch { }
             }
@@ -4353,6 +4381,7 @@ del ""{tempNewExe}"" >nul 2>&1
 
             if (translatedBmp == null || string.IsNullOrWhiteSpace(origText))
             {
+                translatedBmp?.Dispose();
                 _lblSideStatus.Text = _currentLang switch
                 {
                     "zh" => "⚠️ 未在图片中检测到文字",
