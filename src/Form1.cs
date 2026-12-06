@@ -1054,6 +1054,10 @@ public partial class Form1 : Form
             _mBtnUpdates.Text = ru ? "Проверить обновления" : zh ? "检查更新" : "Check for updates";
             _mBtnTray.Text = ru ? "Свернуть в трей" : zh ? "最小化到托盘" : "Minimize to tray";
             _mBtnExit.Text = ru ? "Выход" : zh ? "退出" : "Exit";
+            _mTip.Text = ru ? "Совет: правый клик по значку 文A в Discord открывает выбор провайдера и языков."
+                            : zh ? "提示：右键点击 Discord 中的 文A 图标可选择服务与语言。"
+                                 : "Tip: right-click the 文A icon in Discord to pick the provider and languages.";
+            PopulateTranslateLanguages();
             ApplyModeUi();
             LayoutModern();
             RefreshModernState();
@@ -3488,7 +3492,7 @@ del ""{tempNewExe}"" >nul 2>&1
             }
             if (_txtSideOutput != null) _txtSideOutput.Visible = true;
             if (_btnToggleOutputMode != null) _btnToggleOutputMode.Visible = false;
-            _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" };
+            _btnSideCopy.Text = SideTextCopyLabel();
             _isWarhammerModeEnabled = false;
             UpdateWarhammerButtonStyle();
             _txtSideInput.Focus();
@@ -3731,11 +3735,11 @@ del ""{tempNewExe}"" >nul 2>&1
         {
             Text = "🖼️",
             Font = new Font("Segoe UI", 9.5f),
-            BackColor = Color.FromArgb(74, 108, 247),
+            BackColor = Color.FromArgb(45, 49, 58),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(38, 30),
-            Location = new Point(206, 368),
+            Size = new Size(22, 22),
+            Location = new Point(344, 322),
             Cursor = Cursors.Hand,
             Visible = false
         };
@@ -3748,9 +3752,7 @@ del ""{tempNewExe}"" >nul 2>&1
             _txtSideOutput.Visible = !showImg;
             _btnToggleOutputMode.Text = showImg ? "🖼️" : "📝";
             _btnToggleOutputMode.BackColor = showImg ? Color.FromArgb(74, 108, 247) : Color.FromArgb(45, 49, 58);
-            _btnSideCopy.Text = showImg
-                ? (_currentLang switch { "zh" => "📋 复制图片", "en" => "📋 Copy Image", _ => "📋 Копировать картинку" })
-                : (_currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" });
+            _btnSideCopy.Text = showImg ? SideImageCopyLabel() : SideTextCopyLabel();
         };
 
         // Extra wide & large copy button so it's effortless to click!
@@ -4110,7 +4112,7 @@ del ""{tempNewExe}"" >nul 2>&1
         }
         if (_txtSideOutput != null) _txtSideOutput.Visible = true;
         if (_btnToggleOutputMode != null) _btnToggleOutputMode.Visible = false;
-        _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" };
+        _btnSideCopy.Text = SideTextCopyLabel();
 
         // 3. Hide side panel and restore the compact width
         _pnlSideTranslator.Visible = false;
@@ -4153,13 +4155,27 @@ del ""{tempNewExe}"" >nul 2>&1
         _btnSideClear.Text = ru ? "✕ Очистить" : zh ? "✕ 清空" : "✕ Clear";
         _btnSideTranslate.Text = ru ? "⚡ Перевести (Ctrl+Enter)" : zh ? "⚡ 翻译 (Ctrl+Enter)" : "⚡ Translate (Ctrl+Enter)";
         _lblTargetLang.Text = ru ? "На язык:" : zh ? "目标语言:" : "Target:";
-        _btnSideCopy.Text = ru ? "📋 Скопировать" : zh ? "📋 复制" : "📋 Copy";
+        _btnSideCopy.Text = (_picSideOutput != null && _picSideOutput.Visible) ? SideImageCopyLabel() : SideTextCopyLabel();
         _lblSideHint.Text = ru ? "💡 Термины Starsector, сленг и фракции" : zh ? "💡 支持远行星号游戏术语、俚语和派系设定" : "💡 Starsector lore terms, slang & factions";
 
         PopulateTranslateLanguages();
         UpdateAutoTranslateButtonStyle();
         UpdateWarhammerButtonStyle();
     }
+
+    private string SideTextCopyLabel() => _currentLang switch
+    {
+        "zh" => "📋 复制",
+        "en" => "📋 Copy",
+        _ => "📋 Скопировать"
+    };
+
+    private string SideImageCopyLabel() => _currentLang switch
+    {
+        "zh" => "📋 复制图片",
+        "en" => "📋 Copy Image",
+        _ => "📋 Картинку"
+    };
 
     private async Task PerformQuickTranslationAsync()
     {
@@ -4244,7 +4260,7 @@ del ""{tempNewExe}"" >nul 2>&1
             {
                 _picSideOutput.Visible = false;
                 _txtSideOutput.Visible = true;
-                _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制", "en" => "📋 Copy", _ => "📋 Скопировать" };
+                _btnSideCopy.Text = SideTextCopyLabel();
                 if (_lastTranslatedImage != null)
                 {
                     _btnToggleOutputMode.Text = "📝";
@@ -4347,7 +4363,7 @@ del ""{tempNewExe}"" >nul 2>&1
             _btnToggleOutputMode.Visible = true;
             _btnToggleOutputMode.Text = "🖼️";
             _btnToggleOutputMode.BackColor = Color.FromArgb(74, 108, 247);
-            _btnSideCopy.Text = _currentLang switch { "zh" => "📋 复制图片", "en" => "📋 Copy Image", _ => "📋 Копировать картинку" };
+            _btnSideCopy.Text = SideImageCopyLabel();
 
             string currentModel = Path.GetFileName(GetCurrentModelPath());
             bool isLight = currentModel.Equals(LightModelFilename, StringComparison.OrdinalIgnoreCase);
