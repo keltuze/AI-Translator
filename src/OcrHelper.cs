@@ -282,7 +282,7 @@ public static class OcrHelper
                             size = g.MeasureString(b.TranslatedText, font);
                         }
 
-                        var sf = new StringFormat
+                        using var sf = new StringFormat
                         {
                             Alignment = StringAlignment.Center,
                             LineAlignment = StringAlignment.Center,
@@ -296,7 +296,7 @@ public static class OcrHelper
                         // Paragraph block with word wrap
                         float fontSize = Math.Max(8.5f, Math.Min(14f, (float)Math.Sqrt((drawRect.Width * drawRect.Height) / (b.TranslatedText.Length * 1.5))));
                         Font font = new Font("Segoe UI", fontSize, FontStyle.Regular);
-                        var sf = new StringFormat
+                        using var sf = new StringFormat
                         {
                             Alignment = StringAlignment.Near,
                             LineAlignment = StringAlignment.Near,
