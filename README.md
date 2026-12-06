@@ -29,6 +29,13 @@
 
 ---
 
+## 🆕 What's new in v1.2.1
+
+- 🖥️ **Resizable window** — drag any edge or corner; the app remembers the window size.
+- ↔️ **Roomier manual panel** — drag the divider to widen the quick-translate panel; its input and output fields grow with the window.
+- ✨ **No ghost strips** — resizing and divider dragging redraw cleanly.
+- 🏷️ **Cleaner labels** — the "Warhammer · PC" caption no longer clips in a narrow panel.
+
 ## 🆕 What's new in v1.2.0
 
 - 🪟 **Redesigned window** — a compact single-screen layout with a clear status card and one primary action per row.
