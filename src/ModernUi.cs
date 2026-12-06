@@ -26,6 +26,25 @@ internal static class Pal
     public static readonly Color WarningSoft = Color.FromArgb(70, 53, 28);
 }
 
+internal static class UiFonts
+{
+    private static readonly Dictionary<(float Size, FontStyle Style), Font> Cache = new();
+
+    public static Font Get(float size, FontStyle style = FontStyle.Regular)
+    {
+        var key = (size, style);
+        lock (Cache)
+        {
+            if (!Cache.TryGetValue(key, out var font))
+            {
+                font = new Font("Segoe UI", size, style);
+                Cache[key] = font;
+            }
+            return font;
+        }
+    }
+}
+
 internal static class Draw
 {
     public static GraphicsPath RoundRect(Rectangle r, int radius)
@@ -89,6 +108,7 @@ internal class PillButton : Control
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
     protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
 
@@ -317,6 +337,8 @@ internal class CheckControl : Control
         CheckedChanged?.Invoke(this, EventArgs.Empty);
         base.OnClick(e);
     }
+
+    protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
