@@ -29,7 +29,7 @@ public partial class Form1 : Form
 
     private const string ModelFilename = SmartModelFilename;
     private const long ExpectedModelBytes = SmartModelBytes;
-    public const string AppVersion = "v1.2.3";
+    public const string AppVersion = "v1.2.4";
     public const string GitHubRepo = "keltuze/AI-Translator";
 
     private readonly string _baseDir;
