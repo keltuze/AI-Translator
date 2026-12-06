@@ -30,8 +30,12 @@ public partial class Form1
     private bool _splitDragging;
     private int _splitStartX;
     private int _splitStartW;
-    private int _splitDownX;
     private readonly Panel _mSideSplit = new();
+
+    // Cached once: recreating fonts on every splitter move caused stutter and GDI churn.
+    private readonly Font _fSideTitle = new("Segoe UI", 10.5f, FontStyle.Bold);
+    private readonly Font _fSideTranslate = new("Segoe UI", 9.2f, FontStyle.Bold);
+    private readonly Font _fSideCopy = new("Segoe UI", 8.3f);
     private readonly List<(int Ht, Panel Panel)> _mResizeGrips = new();
 
     private bool _isGoogleMode;
@@ -764,6 +768,15 @@ public partial class Form1
         _mBtnManual.SetBounds(right - 158, 12, 158, 32);
 
         int contentH = h - MHeaderH - MBottomH - 8;
+
+        // Keep the main column usable: if the window was made narrower than the
+        // stored panel width allows, shrink the panel instead of crushing it.
+        if (_isSidePanelOpen)
+        {
+            int maxSide = MaxSideW(w);
+            if (_sideW > maxSide) _sideW = maxSide;
+        }
+
         int mainX = _isSidePanelOpen ? MPadX + _sideW + 16 : MPadX;
         int mainW = w - mainX - MPadX;
 
@@ -859,6 +872,12 @@ public partial class Form1
             LayoutMWelcome();
 
         Invalidate(true);
+    }
+
+    private int MaxSideW(int clientW)
+    {
+        int max = Math.Min(MSideMaxW, clientW - MPadX * 2 - 16 - MMinMainW);
+        return Math.Max(MSideMinW, max);
     }
 
     private void ForceRedraw()
@@ -1397,7 +1416,7 @@ public partial class Form1
         _pnlSideTranslator.Padding = new Padding(14);
 
         _lblSideTitle.Text = T("Ручной перевод", "Manual translation", "手动翻译");
-        _lblSideTitle.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        _lblSideTitle.Font = _fSideTitle;
         _lblSideTitle.ForeColor = Pal.Text;
         _lblSideTitle.SetBounds(14, 8, w - 70, 26);
 
@@ -1420,7 +1439,7 @@ public partial class Form1
         _btnSideTranslate.SetBounds(14, translateY, w - 28, 36);
         _btnSideTranslate.BackColor = Pal.Accent;
         _btnSideTranslate.ForeColor = Color.White;
-        _btnSideTranslate.Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
+        _btnSideTranslate.Font = _fSideTranslate;
 
         _btnAutoTranslate.SetBounds(14, autoY, 166, 28);
         _btnWarhammerMode.SetBounds(186, autoY, w - 200, 28);
@@ -1440,7 +1459,7 @@ public partial class Form1
         _btnSideCopy.SetBounds(w - 14 - 114, targetY, 114, 28);
         _btnSideCopy.BackColor = Color.FromArgb(49, 52, 59);
         _btnSideCopy.ForeColor = Pal.Body;
-        _btnSideCopy.Font = new Font("Segoe UI", 8.3f);
+        _btnSideCopy.Font = _fSideCopy;
 
         _txtSideOutput.SetBounds(14, outputY, w - 28, outputH);
         _txtSideOutput.BackColor = Color.FromArgb(31, 33, 38);
@@ -1744,31 +1763,29 @@ public partial class Form1
     {
         if (e.Button != MouseButtons.Left) return;
         _splitDragging = true;
-        _splitStartX = Cursor.Position.X;
+        // Track the cursor in client coordinates: the splitter itself moves, so
+        // e.X (relative to it) would feed the movement back into itself.
+        _splitStartX = PointToClient(Cursor.Position).X;
         _splitStartW = _sideW;
-        _splitDownX = e.X;
+        _mSideSplit.Capture = true;
         _mSideSplit.BackColor = Pal.Hover;
     }
 
     private void MSideSplitMove(object? sender, MouseEventArgs e)
     {
         if (!_splitDragging) return;
-        int maxW = Math.Min(MSideMaxW, ClientSize.Width - MPadX * 2 - 16 - MMinMainW);
-        maxW = Math.Max(MSideMinW, maxW);
-        int delta = e.X - _splitDownX;
-        if (delta == 0)
-            delta = Cursor.Position.X - _splitStartX;
-        int newW = Math.Clamp(_splitStartW + delta, MSideMinW, maxW);
+        int cursorX = PointToClient(Cursor.Position).X;
+        int newW = Math.Clamp(_splitStartW + (cursorX - _splitStartX), MSideMinW, MaxSideW(ClientSize.Width));
         if (newW == _sideW) return;
         _sideW = newW;
         LayoutModern();
-        ForceRedraw();
     }
 
     private void MSideSplitUp(object? sender, MouseEventArgs e)
     {
         if (!_splitDragging) return;
         _splitDragging = false;
+        _mSideSplit.Capture = false;
         _mSideSplit.BackColor = _mSideSplit.ClientRectangle.Contains(e.Location) ? Pal.Hover : Pal.Bg;
         ForceRedraw();
         SaveModernWindowState();
