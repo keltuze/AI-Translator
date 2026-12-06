@@ -874,6 +874,10 @@ public partial class Form1
     {
         int w = ClientSize.Width;
         int h = ClientSize.Height;
+
+        SyncMWelcomeCards();
+        SyncMWelcomeLanguages();
+
         int areaH = h - MHeaderH;
         _mWelcome.SetBounds(0, MHeaderH, w, areaH);
 
@@ -900,7 +904,7 @@ public partial class Form1
             "Warhammer 和语音过滤仅在本机 AI 下可用。");
         _mWelcomeWar.SetBounds(32, 312, cw - 64, 18);
 
-        _mWelcomeLang.Text = T("Языки перевода", "Translation languages", "翻译语言");
+        _mWelcomeLang.Text = T("Языки перевода", "Languages", "翻译语言");
         _mWelcomeLang.SetBounds(32, 340, 110, 30);
         _mWSrc.SetBounds(150, 340, 160, 30);
         _mWSwap.SetBounds(316, 340, 30, 30);
@@ -919,35 +923,7 @@ public partial class Form1
         if (_isSidePanelOpen)
             CloseSidePanel();
 
-        _mCardPc.Title = T("На компьютере", "On this PC", "本机运行");
-        _mCardPc.Tagline = T("Перевод на вашем ПК. Текст не уходит в интернет.",
-            "Translation runs on your PC. Text never leaves the machine.",
-            "在您的电脑上翻译，文本不会离开本机。");
-        _mCardPc.Pros = new[]
-        {
-            T("Работает без интернета", "Works without internet", "无需联网"),
-            T("Данные остаются у вас", "Your data stays local", "数据留在本地")
-        };
-        _mCardPc.Cons = new[]
-        {
-            T("Скачать модель ~4,4 ГБ", "Download a ~4.4 GB model", "需下载约 4.4 GB 模型"),
-            T("Видеокарта от 6 ГБ видеопамяти", "A GPU with 6+ GB of VRAM", "需要 6 GB 以上显存的显卡")
-        };
-
-        _mCardGoogle.Title = "Google";
-        _mCardGoogle.Tagline = T("Перевод в облаке Google. Ничего устанавливать не нужно.",
-            "Cloud translation by Google. Nothing to install.",
-            "由 Google 云端翻译，无需安装任何东西。");
-        _mCardGoogle.Pros = new[]
-        {
-            T("Работает сразу", "Works right away", "立即可用"),
-            T("Не занимает место", "Takes no disk space", "不占磁盘空间")
-        };
-        _mCardGoogle.Cons = new[]
-        {
-            T("Нужен интернет", "Needs internet", "需要联网"),
-            T("Текст уходит на сервер", "Text is sent to a server", "文本会发送到服务器")
-        };
+        SyncMWelcomeCards();
 
         MSelectWelcomeMode(_isGoogleMode);
         SyncMWelcomeLanguages();
@@ -983,6 +959,42 @@ public partial class Form1
             ? T("Готово: перевод через Google", "Done: translating with Google", "完成：使用 Google 翻译")
             : T("Готово: ИИ будет работать на вашем компьютере", "Done: AI will run on your PC", "完成：AI 将在本机运行"));
         RefreshModernState();
+    }
+
+    private void SyncMWelcomeCards()
+    {
+        _mCardPc.Title = T("На компьютере", "On this PC", "本机运行");
+        _mCardPc.Tagline = T("Перевод на вашем ПК. Текст не уходит в интернет.",
+            "Translation runs on your PC. Text never leaves the machine.",
+            "在您的电脑上翻译，文本不会离开本机。");
+        _mCardPc.Pros = new[]
+        {
+            T("Работает без интернета", "Works without internet", "无需联网"),
+            T("Данные остаются у вас", "Your data stays local", "数据留在本地")
+        };
+        _mCardPc.Cons = new[]
+        {
+            T("Скачать модель ~4,4 ГБ", "Download a ~4.4 GB model", "需下载约 4.4 GB 模型"),
+            T("Видеокарта от 6 ГБ видеопамяти", "A GPU with 6+ GB of VRAM", "需要 6 GB 以上显存的显卡")
+        };
+
+        _mCardGoogle.Title = "Google";
+        _mCardGoogle.Tagline = T("Перевод в облаке Google. Ничего устанавливать не нужно.",
+            "Cloud translation by Google. Nothing to install.",
+            "由 Google 云端翻译，无需安装任何东西。");
+        _mCardGoogle.Pros = new[]
+        {
+            T("Работает сразу", "Works right away", "立即可用"),
+            T("Не занимает место", "Takes no disk space", "不占磁盘空间")
+        };
+        _mCardGoogle.Cons = new[]
+        {
+            T("Нужен интернет", "Needs internet", "需要联网"),
+            T("Текст уходит на сервер", "Text is sent to a server", "文本会发送到服务器")
+        };
+
+        _mCardPc.Invalidate();
+        _mCardGoogle.Invalidate();
     }
 
     private void SyncMWelcomeLanguages()
@@ -1242,6 +1254,10 @@ public partial class Form1
         FitMPill(_mBtnExit, 40);
         FitMPill(_mBtnAbout, 40);
 
+        // bottom bar labels can change language while the window is open
+        _mChkStart.Text = T("Запускать свёрнутым в трей", "Start minimized to tray", "启动时最小化到托盘");
+        _mBtnUpdates.Text = T("Проверить обновления", "Check for updates", "检查更新");
+
         // header
         _mBtnManual.Text = _isSidePanelOpen ? T("▤  Скрыть панель", "▤  Hide panel", "▤  隐藏面板")
                                             : T("▤  Ручной перевод", "▤  Manual translate", "▤  手动翻译");
@@ -1327,7 +1343,7 @@ public partial class Form1
         _btnAutoTranslate.SetBounds(14, 293, 166, 28);
         _btnWarhammerMode.SetBounds(186, 293, w - 200, 28);
 
-        _lblSideStatus.SetBounds(14, 324, w - 28, 18);
+        _lblSideStatus.SetBounds(14, 322, w - 28 - 28, 22);
 
         _lblTargetLang.SetBounds(14, 348, 64, 26);
         _cbTargetLanguage.SetBounds(80, 348, 126, 28);
@@ -1336,7 +1352,8 @@ public partial class Form1
         _cbTargetLanguage.FlatStyle = FlatStyle.Flat;
 
         _btnSwapLanguages.SetBounds(212, 348, 30, 28);
-        _btnToggleOutputMode.SetBounds(248, 384, 66, 24);
+        _btnToggleOutputMode.SetBounds(w - 14 - 22, 322, 22, 22);
+        _btnToggleOutputMode.FlatAppearance.BorderSize = 0;
 
         _btnSideCopy.SetBounds(w - 14 - 114, 348, 114, 28);
         _btnSideCopy.BackColor = Color.FromArgb(49, 52, 59);
