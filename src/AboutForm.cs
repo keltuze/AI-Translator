@@ -60,7 +60,7 @@ public sealed class AboutForm : Form
         MinimumSize = new Size(560, 560);
         BackColor = Bg;
         ForeColor = TextMain;
-        Font = new Font("Segoe UI", 9.5f);
+        Font = UiFonts.Get(9.5f);
         ShowInTaskbar = false;
         KeyPreview = true;
         DoubleBuffered = true;
@@ -183,7 +183,7 @@ public sealed class AboutForm : Form
         var title = new Label
         {
             Text = "AI Translator  ·  " + L("о программе", "about", "关于"),
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Font = UiFonts.Get(9.5f, FontStyle.Bold),
             ForeColor = TextDim,
             AutoSize = true,
             Location = new Point(22, 14)
@@ -193,7 +193,7 @@ public sealed class AboutForm : Form
         var close = new Button
         {
             Text = "✕",
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Font = UiFonts.Get(10f, FontStyle.Bold),
             FlatStyle = FlatStyle.Flat,
             BackColor = Bg,
             ForeColor = TextDim,
@@ -236,7 +236,7 @@ public sealed class AboutForm : Form
         hero.Controls.Add(new Label
         {
             Text = "AI Translator",
-            Font = new Font("Segoe UI", 20f, FontStyle.Bold),
+            Font = UiFonts.Get(20f, FontStyle.Bold),
             ForeColor = TextMain,
             AutoSize = true,
             Location = new Point(80, 2)
@@ -248,7 +248,7 @@ public sealed class AboutForm : Form
                 "Локальный переводчик для Discord и ПК",
                 "Local translator for Discord & PC",
                 "Discord 与 PC 本地翻译器"),
-            Font = new Font("Segoe UI", 9.5f),
+            Font = UiFonts.Get(9.5f),
             ForeColor = TextDim,
             AutoSize = true,
             Location = new Point(82, 44)
@@ -260,7 +260,7 @@ public sealed class AboutForm : Form
                 "100% локально  ·  без облака  ·  без подписок",
                 "100% local  ·  no cloud  ·  no subscriptions",
                 "100% 本地  ·  无云端  ·  无订阅"),
-            Font = new Font("Segoe UI", 8.5f),
+            Font = UiFonts.Get(8.5f),
             ForeColor = Good,
             AutoSize = true,
             Location = new Point(82, 68)
@@ -276,7 +276,7 @@ public sealed class AboutForm : Form
         card.Controls.Add(new Label
         {
             Text = "KelTuze",
-            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+            Font = UiFonts.Get(13f, FontStyle.Bold),
             ForeColor = TextMain,
             AutoSize = true,
             Margin = new Padding(0, 0, 0, 6)
@@ -309,7 +309,7 @@ public sealed class AboutForm : Form
         card.Controls.Add(new Label
         {
             Text = "Apache License 2.0",
-            Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
+            Font = UiFonts.Get(11.5f, FontStyle.Bold),
             ForeColor = TextMain,
             AutoSize = true,
             Margin = new Padding(0, 0, 0, 6)
@@ -374,7 +374,7 @@ public sealed class AboutForm : Form
         footer.Controls.Add(new Label
         {
             Text = "© 2026 KelTuze  ·  Apache-2.0",
-            Font = new Font("Segoe UI", 8.5f),
+            Font = UiFonts.Get(8.5f),
             ForeColor = TextDim,
             AutoSize = true,
             Location = new Point(22, 22)
@@ -383,7 +383,7 @@ public sealed class AboutForm : Form
         var close = new Button
         {
             Text = L("Закрыть", "Close", "关闭"),
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Font = UiFonts.Get(9.5f, FontStyle.Bold),
             BackColor = AccentStrong,
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
@@ -417,7 +417,7 @@ public sealed class AboutForm : Form
         panel.Controls.Add(new Label
         {
             Text = title,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Font = UiFonts.Get(10f, FontStyle.Bold),
             ForeColor = Accent,
             AutoSize = true,
             Margin = new Padding(0, 0, 0, 8)
@@ -431,7 +431,7 @@ public sealed class AboutForm : Form
         return new Label
         {
             Text = text,
-            Font = new Font("Segoe UI", 9f),
+            Font = UiFonts.Get(9f),
             ForeColor = dim ? TextDim : TextBody,
             AutoSize = true,
             MaximumSize = new Size(500, 0),
@@ -444,7 +444,7 @@ public sealed class AboutForm : Form
         var link = new LinkLabel
         {
             Text = text,
-            Font = new Font("Segoe UI", 9f),
+            Font = UiFonts.Get(9f),
             LinkColor = color,
             ActiveLinkColor = Color.White,
             VisitedLinkColor = color,
@@ -502,7 +502,7 @@ public sealed class AboutForm : Form
 
     private static void OpenUrl(string url)
     {
-        Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+        Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true })?.Dispose();
     }
 
     private static Image? LoadAppIcon()
