@@ -29,6 +29,12 @@
 
 ---
 
+## 🆕 What's new in v1.2.4
+
+- 🙈 **The 文A toggle now hides every translation** — turning chat auto-translate off removes translation blocks from the chat, including the ones under your own sent messages.
+- ⚡ **Instant restore** — turning it back on brings cached translations back immediately, with no new model request.
+- 🔁 **Plugin ships with the app** — the Translate AI profile updates together with AI Translator; no separate Vencord reinstall.
+
 ## 🆕 What's new in v1.2.3
 
 - 🧹 **No GDI growth while dragging** — splitter fonts are created once instead of on every mouse step.
