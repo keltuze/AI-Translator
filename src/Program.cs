@@ -70,22 +70,30 @@ static class Program
             Log("Another instance is already running. Signaling existing instance and exiting.");
             try
             {
-                var current = System.Diagnostics.Process.GetCurrentProcess();
-                foreach (var p in System.Diagnostics.Process.GetProcessesByName(current.ProcessName))
+                using var current = System.Diagnostics.Process.GetCurrentProcess();
+                var otherProcesses = System.Diagnostics.Process.GetProcessesByName(current.ProcessName);
+                try
                 {
-                    if (p.Id != current.Id)
+                    foreach (var p in otherProcesses)
                     {
-                        uint targetPid = (uint)p.Id;
-                        EnumWindows((hWnd, lParam) =>
+                        if (p.Id != current.Id)
                         {
-                            GetWindowThreadProcessId(hWnd, out uint windowPid);
-                            if (windowPid == targetPid)
+                            uint targetPid = (uint)p.Id;
+                            EnumWindows((hWnd, lParam) =>
                             {
-                                PostMessage(hWnd, WM_SHOW_AI_TRANSLATOR, IntPtr.Zero, IntPtr.Zero);
-                            }
-                            return true;
-                        }, IntPtr.Zero);
+                                GetWindowThreadProcessId(hWnd, out uint windowPid);
+                                if (windowPid == targetPid)
+                                {
+                                    PostMessage(hWnd, WM_SHOW_AI_TRANSLATOR, IntPtr.Zero, IntPtr.Zero);
+                                }
+                                return true;
+                            }, IntPtr.Zero);
+                        }
                     }
+                }
+                finally
+                {
+                    foreach (var p in otherProcesses) p.Dispose();
                 }
             }
             catch (Exception ex)
