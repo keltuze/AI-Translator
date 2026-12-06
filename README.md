@@ -29,6 +29,13 @@
 
 ---
 
+## 🆕 What's new in v1.2.2
+
+- 🖱️ **Panel follows the cursor** — dragging the divider changes the width one-to-one, without lag or jumps.
+- ↔️ **No sticking at the limits** — after hitting the maximum or minimum, dragging back responds immediately.
+- 📐 **Main column stays usable** — shrinking the window adapts the panel instead of crushing the status card.
+- ✨ **Smoother redraw** — the whole window is no longer repainted synchronously on every drag step.
+
 ## 🆕 What's new in v1.2.1
 
 - 🖥️ **Resizable window** — drag any edge or corner; the app remembers the window size.
