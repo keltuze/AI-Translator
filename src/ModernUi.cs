@@ -146,6 +146,14 @@ internal class PillButton : Control
     }
 }
 
+internal class BufferedPanel : Panel
+{
+    public BufferedPanel()
+    {
+        DoubleBuffered = true;
+    }
+}
+
 internal static class Surface
 {
     public static Color Of(Control? parent) =>
