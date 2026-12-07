@@ -3198,6 +3198,7 @@ public partial class Form1 : Form
 
             if (!resp.IsSuccessStatusCode)
             {
+                Program.Log($"CheckForUpdates: HTTP {(int)resp.StatusCode}");
                 if (isManualClick)
                 {
                     ShowNotification(_currentLang == "zh" ? "未能连接到 GitHub Releases" : _currentLang == "en" ? "Failed to check GitHub releases" : "Релизы на GitHub пока не найдены или нет связи");
@@ -3229,6 +3230,7 @@ public partial class Form1 : Form
             }
 
             bool isNewer = IsVersionNewer(tagName, AppVersion);
+            Program.Log($"CheckForUpdates: tag={tagName}, local={AppVersion}, newer={isNewer}, asset={(string.IsNullOrEmpty(downloadUrl) ? "none" : "ok")}");
 
             if (isNewer && !string.IsNullOrEmpty(downloadUrl))
             {
@@ -3237,6 +3239,7 @@ public partial class Form1 : Form
                 _btnCheckUpdate.Cursor = Cursors.Hand;
 
                 var bullets = UpdateForm.Summarize(body);
+                Program.Log($"CheckForUpdates: showing available dialog for {tagName}");
                 using var updateDialog = UpdateForm.ForAvailable(
                     _currentLang, AppVersion, tagName, releaseName, bullets);
 
@@ -3268,6 +3271,7 @@ public partial class Form1 : Form
 
                     if (!string.IsNullOrEmpty(downloadUrl) && sameVersion)
                     {
+                        Program.Log($"CheckForUpdates: showing up-to-date dialog for {tagName}");
                         using var updateDialog = UpdateForm.ForUpToDate(
                             _currentLang, AppVersion, tagName, releaseName);
 
@@ -3286,6 +3290,7 @@ public partial class Form1 : Form
         }
         catch (Exception ex)
         {
+            Program.Log($"CheckForUpdates failed: {ex}");
             if (isManualClick)
             {
                 ShowNotification("Ошибка проверки: " + ex.Message);
@@ -3444,11 +3449,26 @@ del ""{tempNewExe}"" >nul 2>&1
     {
         using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("AI-Translator-App");
-        using var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, token);
-        resp.EnsureSuccessStatusCode();
 
-        long totalBytes = resp.Content.Headers.ContentLength ?? -1L;
-        using var contentStream = await resp.Content.ReadAsStreamAsync(token);
+        // Connection and headers must not hang forever either.
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        connectCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, connectCts.Token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("GitHub не отвечает более 30 секунд.");
+        }
+
+        using var response = resp;
+        response.EnsureSuccessStatusCode();
+
+        long totalBytes = response.Content.Headers.ContentLength ?? -1L;
+        using var contentStream = await response.Content.ReadAsStreamAsync(token);
         using var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
 
         byte[] buffer = new byte[81920];
