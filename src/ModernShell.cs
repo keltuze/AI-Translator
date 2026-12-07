@@ -21,16 +21,12 @@ public partial class Form1
     private const int MStatusH = 232;
     private const int MMinH = 640;
     private const int MMinClosedW = 820;
-    private const int MMinMainW = 760;
     private const int MSideMinW = 340;
     private const int MSideMaxW = 1200;
+    private const int MSideMinH = 520;
 
     private int _sideW = MSideW;
-    private int _autoAddedW;
-    private bool _splitDragging;
-    private int _splitStartX;
-    private int _splitStartW;
-    private readonly Panel _mSideSplit = new();
+    private ManualTranslateForm? _manualForm;
 
     // Cached once: recreating fonts on every splitter move caused stutter and GDI churn.
     private readonly Font _fSideTitle = new("Segoe UI", 10.5f, FontStyle.Bold);
@@ -48,7 +44,7 @@ public partial class Form1
 
     private readonly Panel _mHeader = new();
     private readonly Panel _mMain = new();
-    private readonly Panel _mBottom = new();
+    private readonly BufferedPanel _mBottom = new();
     private readonly Panel _mWelcome = new();
 
     private readonly Card _mStatus = new();
@@ -126,6 +122,7 @@ public partial class Form1
 
     private readonly LineProgress _mProgress = new();
     private readonly System.Windows.Forms.Timer _mSyncTimer = new() { Interval = 400 };
+    private System.Windows.Forms.Timer? _mToastTimer;
 
     private readonly FlowLayoutPanel _mModelFlow = new();
     private readonly FlowLayoutPanel _mEngineFlow = new();
@@ -156,7 +153,7 @@ public partial class Form1
         MaximumSize = Size.Empty;
         var savedCfg = ReadConfig();
         var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
-        int sideCap = Math.Max(MSideMinW, Math.Min(MSideMaxW, work.Width - MPadX * 2 - 16 - MMinMainW));
+        int sideCap = Math.Max(MSideMinW, Math.Min(MSideMaxW, work.Width - 80));
         _sideW = Math.Clamp(ReadConfigInt(savedCfg, "side_width", MSideW), MSideMinW, sideCap);
         int winW = Math.Clamp(ReadConfigInt(savedCfg, "window_w", MClosedW), MMinClosedW, work.Width);
         int winH = Math.Clamp(ReadConfigInt(savedCfg, "window_h", 660), MMinH, work.Height);
@@ -177,8 +174,6 @@ public partial class Form1
         BuildMWelcome();
 
         Controls.Add(_mMain);
-        if (_pnlSideTranslator != null)
-            Controls.Add(_pnlSideTranslator);
         Controls.Add(_mBottom);
         Controls.Add(_mHeader);
         Controls.Add(_mToast);
@@ -237,7 +232,7 @@ public partial class Form1
             switch (a)
             {
                 case "--google": SetMode(true, announce: false); break;
-                case "--side": if (!_isSidePanelOpen) ToggleSidePanel(); break;
+                case "--side": BeginInvoke(new Action(() => { if (!_isSidePanelOpen) ToggleSidePanel(); })); break;
                 case "--usage": _mUsageOpen = true; _mAdvOpen = false; ApplyMAccordions(); break;
                 case "--adv": _mAdvOpen = true; _mUsageOpen = false; ApplyMAccordions(); break;
                 case "--menu": BeginInvoke(new Action(ShowMModelMenu)); break;
@@ -633,13 +628,13 @@ public partial class Form1
 
         _mBtnTray.Text = T("Свернуть в трей", "Minimize to tray", "最小化到托盘");
         _mBtnTray.Font = new Font("Segoe UI", 8.8f);
-        StyleMSecondary(_mBtnTray);
+        StyleMGhost(_mBtnTray);
         _mBtnTray.Click += (_, _) => Hide();
         _mBottom.Controls.Add(_mBtnTray);
 
         _mBtnExit.Text = T("Выход", "Exit", "退出");
         _mBtnExit.Font = new Font("Segoe UI", 8.8f);
-        StyleMSecondary(_mBtnExit);
+        StyleMGhost(_mBtnExit);
         _mBtnExit.Click += (_, _) => FullExit();
         _mBottom.Controls.Add(_mBtnExit);
     }
@@ -770,35 +765,12 @@ public partial class Form1
 
         int contentH = h - MHeaderH - MBottomH - 8;
 
-        // Keep the main column usable: if the window was made narrower than the
-        // stored panel width allows, shrink the panel instead of crushing it.
-        if (_isSidePanelOpen)
-        {
-            int maxSide = MaxSideW(w);
-            if (_sideW > maxSide) _sideW = maxSide;
-        }
-
-        int mainX = _isSidePanelOpen ? MPadX + _sideW + 16 : MPadX;
+        int mainX = MPadX;
         int mainW = w - mainX - MPadX;
 
         _mMain.SetBounds(mainX, MHeaderH + 6, mainW, contentH);
 
-        if (_pnlSideTranslator != null)
-        {
-            _pnlSideTranslator.Dock = DockStyle.None;
-            _pnlSideTranslator.SetBounds(MPadX, MHeaderH + 6, _sideW, contentH);
-            _pnlSideTranslator.Visible = _isSidePanelOpen;
-            if (_isSidePanelOpen)
-                RestyleModernSide();
-        }
-
-        _mSideSplit.Visible = _isSidePanelOpen;
-        if (_isSidePanelOpen)
-            _mSideSplit.SetBounds(MPadX + _sideW + 5, MHeaderH + 6, 6, contentH);
-
-        int minW = _isSidePanelOpen
-            ? MPadX * 2 + _sideW + 16 + MMinMainW
-            : MMinClosedW;
+        int minW = MMinClosedW;
         var workArea = Screen.FromControl(this).WorkingArea;
         minW = Math.Min(minW, workArea.Width);
         int minH = Math.Min(MMinH, workArea.Height);
@@ -838,16 +810,34 @@ public partial class Form1
         LayoutMAdvanced(mainW);
 
         _mBottom.SetBounds(0, h - MBottomH, w, MBottomH);
-        _mChkStart.SetBounds(MPadX + 2, 18, 260, 28);
 
+        FitMPill(_mBtnUpdates, 30);
+        FitMPill(_mBtnAbout, 40);
+        FitMPill(_mBtnTray, 40);
+        FitMPill(_mBtnExit, 40);
+
+        const int bottomGap = 6;
         int bx = w - MPadX;
-        _mBtnExit.SetBounds(bx - 100, 14, 100, 34);
-        bx -= 100 + 8;
-        _mBtnTray.SetBounds(bx - 140, 14, 140, 34);
-        bx -= 140 + 8;
-        _mBtnAbout.SetBounds(bx - 110, 14, 110, 34);
-        bx -= 110 + 8;
-        _mBtnUpdates.SetBounds(bx - 170, 14, 170, 34);
+        _mBtnExit.SetBounds(bx - _mBtnExit.Width, 14, _mBtnExit.Width, 34);
+        bx -= _mBtnExit.Width + bottomGap;
+        _mBtnTray.SetBounds(bx - _mBtnTray.Width, 14, _mBtnTray.Width, 34);
+        bx -= _mBtnTray.Width + bottomGap;
+        _mBtnAbout.SetBounds(bx - _mBtnAbout.Width, 14, _mBtnAbout.Width, 34);
+        bx -= _mBtnAbout.Width + bottomGap;
+        _mBtnUpdates.SetBounds(bx - _mBtnUpdates.Width, 14, _mBtnUpdates.Width, 34);
+
+        int checkW = bx - _mBtnUpdates.Width - (MPadX + 2) - 10;
+        if (checkW >= 150)
+        {
+            _mChkStart.Visible = true;
+            _mChkStart.SetBounds(MPadX + 2, 18, Math.Min(260, checkW), 28);
+        }
+        else
+        {
+            _mChkStart.Visible = false;
+        }
+
+        _mBottom.Invalidate(true);
 
         _mTip.SetBounds(0, contentH - 22, mainW, 20);
 
@@ -873,12 +863,6 @@ public partial class Form1
             LayoutMWelcome();
 
         Invalidate(true);
-    }
-
-    private int MaxSideW(int clientW)
-    {
-        int max = Math.Min(MSideMaxW, clientW - MPadX * 2 - 16 - MMinMainW);
-        return Math.Max(MSideMinW, max);
     }
 
     private void ForceRedraw()
@@ -1400,12 +1384,12 @@ public partial class Form1
         return s.Length > 0 ? s : text;
     }
 
-    private void RestyleModernSide()
+    private void RestyleModernSide(int w, int h)
     {
         if (_pnlSideTranslator == null || _btnSideTranslate == null) return;
 
-        int w = _sideW;
-        int h = Math.Max(480, _pnlSideTranslator.Height);
+        w = Math.Max(MSideMinW, w);
+        h = Math.Max(MSideMinH, h);
         int extra = h - 540;
         int dy = (int)Math.Round(extra * 0.35);
         int translateY = 250 + dy;
@@ -1426,11 +1410,13 @@ public partial class Form1
         _pnlSideTranslator.BackColor = Pal.Bg;
         _pnlSideTranslator.Padding = new Padding(14);
 
-        _lblSideTitle.Text = T("Ручной перевод", "Manual translation", "手动翻译");
         _lblSideTitle.Font = _fSideTitle;
         _lblSideTitle.ForeColor = Pal.Text;
-        _lblSideTitle.SetBounds(14, 8, w - 70, 26);
+        _lblSideTitle.SetBounds(14, 8, w - 96, 26);
 
+        _btnShowMain.SetBounds(w - 76, 6, 28, 28);
+        _btnShowMain.BackColor = Color.FromArgb(38, 40, 45);
+        _btnShowMain.ForeColor = Pal.Muted;
         _btnCloseSide.SetBounds(w - 42, 6, 28, 28);
         _btnCloseSide.BackColor = Color.FromArgb(38, 40, 45);
         _btnCloseSide.ForeColor = Pal.Muted;
@@ -1547,15 +1533,18 @@ public partial class Form1
         _mToast.Visible = true;
         _mToast.BringToFront();
         _mToastShown = true;
-        var t = new System.Windows.Forms.Timer { Interval = 2400 };
-        t.Tick += (_, _) =>
+        if (_mToastTimer == null)
         {
-            t.Stop();
-            t.Dispose();
-            _mToastShown = false;
-            _mToast.Visible = false;
-        };
-        t.Start();
+            _mToastTimer = new System.Windows.Forms.Timer { Interval = 2400 };
+            _mToastTimer.Tick += (_, _) =>
+            {
+                _mToastTimer!.Stop();
+                _mToastShown = false;
+                _mToast.Visible = false;
+            };
+        }
+        _mToastTimer.Stop();
+        _mToastTimer.Start();
     }
 
     private void OpenGuide()
@@ -1750,23 +1739,6 @@ public partial class Form1
 
     private void BuildMChrome()
     {
-        _mSideSplit.BackColor = Pal.Bg;
-        _mSideSplit.Cursor = Cursors.SizeWE;
-        _mSideSplit.Visible = false;
-        _mSideSplit.MouseEnter += (_, _) => _mSideSplit.BackColor = Pal.Hover;
-        _mSideSplit.MouseLeave += (_, _) => { if (!_splitDragging) _mSideSplit.BackColor = Pal.Bg; };
-        _mSideSplit.MouseDown += MSideSplitDown;
-        _mSideSplit.MouseMove += MSideSplitMove;
-        _mSideSplit.MouseUp += MSideSplitUp;
-        _mSideSplit.Paint += (_, e) =>
-        {
-            using var pen = new Pen(Pal.Border);
-            int x = Math.Max(1, _mSideSplit.Width / 2);
-            e.Graphics.DrawLine(pen, x, 0, x, _mSideSplit.Height);
-        };
-        Controls.Add(_mSideSplit);
-        _mSideSplit.BringToFront();
-
         AddResizeGrip(13, Cursors.SizeNWSE);
         AddResizeGrip(12, Cursors.SizeNS);
         AddResizeGrip(14, Cursors.SizeNESW);
@@ -1791,36 +1763,147 @@ public partial class Form1
         p.BringToFront();
     }
 
-    private void MSideSplitDown(object? sender, MouseEventArgs e)
+    internal void LayoutManualPanel()
     {
-        if (e.Button != MouseButtons.Left) return;
-        _splitDragging = true;
-        // Track the cursor in client coordinates: the splitter itself moves, so
-        // e.X (relative to it) would feed the movement back into itself.
-        _splitStartX = PointToClient(Cursor.Position).X;
-        _splitStartW = _sideW;
-        _mSideSplit.Capture = true;
-        _mSideSplit.BackColor = Pal.Hover;
+        if (_manualForm == null || _pnlSideTranslator == null) return;
+        var size = _pnlSideTranslator.ClientSize;
+        RestyleModernSide(size.Width, size.Height);
     }
 
-    private void MSideSplitMove(object? sender, MouseEventArgs e)
+    private void EnsureManualForm()
     {
-        if (!_splitDragging) return;
-        int cursorX = PointToClient(Cursor.Position).X;
-        int newW = Math.Clamp(_splitStartW + (cursorX - _splitStartX), MSideMinW, MaxSideW(ClientSize.Width));
-        if (newW == _sideW) return;
-        _sideW = newW;
-        LayoutModern();
+        if (_manualForm != null && !_manualForm.IsDisposed) return;
+        if (_pnlSideTranslator == null) return;
+
+        _manualForm = new ManualTranslateForm(this, _pnlSideTranslator);
+        _manualForm.AttachDrag(_lblSideTitle);
+        _manualForm.AttachHeaderDrag(_pnlSideTranslator);
+        ApplyManualPlacement();
     }
 
-    private void MSideSplitUp(object? sender, MouseEventArgs e)
+    internal void ApplyManualPlacement()
     {
-        if (!_splitDragging) return;
-        _splitDragging = false;
-        _mSideSplit.Capture = false;
-        _mSideSplit.BackColor = _mSideSplit.ClientRectangle.Contains(e.Location) ? Pal.Hover : Pal.Bg;
-        ForceRedraw();
-        SaveModernWindowState();
+        if (_manualForm == null) return;
+
+        var cfg = ReadConfig();
+        var anchor = Visible ? Screen.FromControl(this) : Screen.PrimaryScreen;
+        var area = (anchor ?? Screen.PrimaryScreen)?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
+
+        int maxW = Math.Max(MSideMinW, Math.Min(MSideMaxW, area.Width));
+        int minH = Math.Min(MSideMinH, area.Height);
+        int w = Math.Clamp(ReadConfigInt(cfg, "manual_w", Math.Max(MSideMinW, _sideW)), MSideMinW, maxW);
+        int h = Math.Clamp(ReadConfigInt(cfg, "manual_h", Math.Min(720, area.Height - 80)), minH, area.Height);
+
+        int x = ReadConfigInt(cfg, "manual_x", int.MinValue);
+        int y = ReadConfigInt(cfg, "manual_y", int.MinValue);
+        if (x == int.MinValue || y == int.MinValue)
+        {
+            if (Visible && WindowState != FormWindowState.Minimized)
+            {
+                x = Right + 12;
+                y = Top;
+            }
+            else
+            {
+                x = area.Left + (area.Width - w) / 2;
+                y = area.Top + (area.Height - h) / 2;
+            }
+        }
+
+        var target = Screen.FromRectangle(new Rectangle(x, y, w, h)).WorkingArea;
+        x = Math.Clamp(x, target.Left, Math.Max(target.Left, target.Right - w));
+        y = Math.Clamp(y, target.Top, Math.Max(target.Top, target.Bottom - h));
+        _manualForm.Bounds = new Rectangle(x, y, w, h);
+    }
+
+    internal bool SnapManualMovingRect(ref NativeRect rect)
+    {
+        if (_manualForm == null || !_manualForm.Visible || !Visible) return false;
+        return SnapRectToPartner(ref rect, Bounds);
+    }
+
+    internal bool SnapMainMovingRect(ref NativeRect rect)
+    {
+        if (_manualForm == null || !_manualForm.Visible || !Visible) return false;
+        return SnapRectToPartner(ref rect, _manualForm.Bounds);
+    }
+
+    private static bool SnapRectToPartner(ref NativeRect rect, Rectangle partner)
+    {
+        const int magnet = 10;
+
+        int w = rect.Right - rect.Left;
+        int h = rect.Bottom - rect.Top;
+        int ml = rect.Left, mt = rect.Top;
+        int mr = rect.Right, mb = rect.Bottom;
+        int pl = partner.Left, pt = partner.Top;
+        int pr = partner.Right, pb = partner.Bottom;
+
+        int bestLeft = ml, bestTop = mt;
+        int bestDx = magnet + 1, bestDy = magnet + 1;
+
+        void ConsiderX(int target)
+        {
+            int d = Math.Abs(ml - target);
+            if (d > 0 && d <= magnet && d < bestDx) { bestDx = d; bestLeft = target; }
+        }
+
+        void ConsiderY(int target)
+        {
+            int d = Math.Abs(mt - target);
+            if (d > 0 && d <= magnet && d < bestDy) { bestDy = d; bestTop = target; }
+        }
+
+        bool verticalOverlap = mt < pb && mb > pt;
+        bool horizontalOverlap = ml < pr && mr > pl;
+
+        if (verticalOverlap)
+        {
+            ConsiderX(pr);
+            ConsiderX(pl - w);
+        }
+        if (horizontalOverlap)
+        {
+            ConsiderY(pb);
+            ConsiderY(pt - h);
+        }
+        if (!verticalOverlap)
+        {
+            ConsiderX(pl);
+            ConsiderX(pr - w);
+        }
+        if (!horizontalOverlap)
+        {
+            ConsiderY(pt);
+            ConsiderY(pb - h);
+        }
+
+        if (bestDx > magnet && bestDy > magnet) return false;
+
+        rect.Left = bestLeft;
+        rect.Top = bestTop;
+        rect.Right = bestLeft + w;
+        rect.Bottom = bestTop + h;
+        return true;
+    }
+
+    internal void SaveManualWindowState(ManualTranslateForm form)
+    {
+        try
+        {
+            var cfg = ReadConfig();
+            if (form.WindowState == FormWindowState.Normal)
+            {
+                cfg["manual_x"] = form.Left;
+                cfg["manual_y"] = form.Top;
+                cfg["manual_w"] = form.Width;
+                cfg["manual_h"] = form.Height;
+                _sideW = form.Width;
+            }
+            cfg["side_width"] = _sideW;
+            WriteConfig(cfg);
+        }
+        catch { }
     }
 
     private void SaveModernWindowState()
@@ -1828,7 +1911,7 @@ public partial class Form1
         try
         {
             var cfg = ReadConfig();
-            cfg["window_w"] = Math.Max(MMinClosedW, ClientSize.Width - (_isSidePanelOpen ? _autoAddedW : 0));
+            cfg["window_w"] = Math.Max(MMinClosedW, ClientSize.Width);
             cfg["window_h"] = ClientSize.Height;
             cfg["side_width"] = _sideW;
             WriteConfig(cfg);
@@ -1881,6 +1964,15 @@ public partial class Form1
         catch { }
         return false;
     }
+}
+
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+internal struct NativeRect
+{
+    public int Left;
+    public int Top;
+    public int Right;
+    public int Bottom;
 }
 
 internal static class NativeMethods
