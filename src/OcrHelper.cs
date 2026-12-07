@@ -125,6 +125,7 @@ public static class OcrHelper
         string preferredLang,
         Func<string, Task<string>> translateFunc)
     {
+        Bitmap? resultBmp = null;
         try
         {
             EnsureInitialized();
@@ -235,7 +236,7 @@ public static class OcrHelper
             }
 
             // 4. Render overlay copy of the bitmap
-            var resultBmp = new Bitmap(originalBmp.Width, originalBmp.Height, PixelFormat.Format32bppArgb);
+            resultBmp = new Bitmap(originalBmp.Width, originalBmp.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(resultBmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -322,6 +323,7 @@ public static class OcrHelper
         }
         catch
         {
+            resultBmp?.Dispose();
             return (null, "", "");
         }
     }
