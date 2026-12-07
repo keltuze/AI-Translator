@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -29,16 +30,21 @@ public partial class Form1 : Form
 
     private const string ModelFilename = SmartModelFilename;
     private const long ExpectedModelBytes = SmartModelBytes;
-    public const string AppVersion = "v1.2.4";
+    public const string AppVersion = "v1.3.0";
     public const string GitHubRepo = "keltuze/AI-Translator";
 
     private readonly string _baseDir;
     private readonly HttpClient _httpClient;
+    // Shared clients: creating a fresh HttpClient per translation leaked sockets
+    // and allocated a new connection pool on every request.
+    private static readonly HttpClient LocalAiClient = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient GoogleClient = CreateGoogleClient();
     private readonly System.Windows.Forms.Timer _healthTimer;
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _trayMenu;
     private readonly ToolStripMenuItem _menuItemToggle;
     private readonly ToolStripMenuItem _menuItemShow;
+    private readonly ToolStripMenuItem _menuItemManual;
     private readonly ToolStripMenuItem _menuItemExit;
 
     private bool _isServerHealthy = false;
@@ -94,13 +100,14 @@ public partial class Form1 : Form
     private bool _isSidePanelOpen = false;
     private const int BaseFormWidth = 800;
     private const int SidePanelWidth = 380;
-    private int _savedFormLeft = -1;
     private CancellationTokenSource? _quickTransCancelSource;
 
     private Button _btnToggleSidePanel = null!;
     private Panel _pnlSideTranslator = null!;
     private Label _lblSideTitle = null!;
+    private Button _btnShowMain = null!;
     private Button _btnCloseSide = null!;
+    private readonly ToolTip _sideTip = new();
     private ComboBox _cbSourceLanguage = null!;
     private Button _btnSidePaste = null!;
     private Button _btnSideClear = null!;
@@ -145,10 +152,12 @@ public partial class Form1 : Form
         _trayMenu = new ContextMenuStrip();
         _menuItemToggle = new ToolStripMenuItem("▶ Запустить сервер (GPU / Vulkan)", null, (s, e) => ToggleServer());
         _menuItemShow = new ToolStripMenuItem("🌐 Панель управления", null, (s, e) => ShowWindow());
+        _menuItemManual = new ToolStripMenuItem("📝 Ручной перевод", null, (s, e) => ToggleSidePanel());
         _menuItemAbout = new ToolStripMenuItem("ℹ О программе", null, (s, e) => ShowAbout());
         _menuItemExit = new ToolStripMenuItem("❌ Выход", null, (s, e) => FullExit());
 
         _trayMenu.Items.Add(_menuItemShow);
+        _trayMenu.Items.Add(_menuItemManual);
         _trayMenu.Items.Add(_menuItemAbout);
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(_menuItemToggle);
@@ -244,12 +253,20 @@ public partial class Form1 : Form
             return;
         }
 
+        _manualForm?.CloseForExit();
         _healthTimer.Stop();
+        _mSyncTimer.Stop();
+        _mSyncTimer.Dispose();
+        _mToastTimer?.Stop();
+        _mToastTimer?.Dispose();
         _notificationTimer.Stop();
         _autoTranslateDebounceTimer?.Stop();
         _autoTranslateDebounceTimer?.Dispose();
+        _quickTransCancelSource?.Dispose();
+        _httpClient.Dispose();
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
+        _trayMenu.Dispose();
         base.OnFormClosing(e);
     }
 
@@ -261,6 +278,16 @@ public partial class Form1 : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x0216) // WM_MOVING
+        {
+            var rect = Marshal.PtrToStructure<NativeRect>(m.LParam);
+            if (SnapMainMovingRect(ref rect))
+            {
+                Marshal.StructureToPtr(rect, m.LParam, false);
+                m.Result = (IntPtr)1;
+                return;
+            }
+        }
         if (m.Msg == Program.WM_SHOW_AI_TRANSLATOR)
         {
             Program.Log("WM_SHOW_AI_TRANSLATOR received in WndProc, showing window");
@@ -303,7 +330,12 @@ public partial class Form1 : Form
     {
         Hide();
         ShowInTaskbar = false;
-        _notifyIcon.ShowBalloonTip(1500, "AI Translator", "Программа свернута в системный трей возле часов.", ToolTipIcon.Info);
+        string trayText = _currentLang == "zh"
+            ? (_manualForm?.Visible == true ? "控制面板已缩小到托盘，手动翻译仍保持打开。" : "程序已缩小到系统托盘。")
+            : _currentLang == "en"
+                ? (_manualForm?.Visible == true ? "Control panel minimized to tray. Manual translation stays open." : "The program is minimized to the system tray.")
+                : (_manualForm?.Visible == true ? "Панель управления свёрнута в трей. Ручной перевод остался открыт." : "Программа свернута в системный трей возле часов.");
+        _notifyIcon.ShowBalloonTip(1500, "AI Translator", trayText, ToolTipIcon.Info);
 
         try
         {
@@ -346,7 +378,7 @@ public partial class Form1 : Form
         }
         catch { }
 
-        return @"C:\AI Translate";
+        return Directory.GetCurrentDirectory();
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
@@ -358,6 +390,14 @@ public partial class Form1 : Form
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern bool SetProcessWorkingSetSize(IntPtr proc, IntPtr min, IntPtr max);
+
+    private static HttpClient CreateGoogleClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        client.DefaultRequestHeaders.TryAddWithoutValidation(
+            "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+        return client;
+    }
 
     private static Icon CreateCircleIcon(bool isActive)
     {
@@ -3140,7 +3180,7 @@ public partial class Form1 : Form
             client.Timeout = TimeSpan.FromSeconds(10);
 
             string url = $"https://api.github.com/repos/{GitHubRepo}/releases/latest";
-            var resp = await client.GetAsync(url);
+            using var resp = await client.GetAsync(url);
 
             if (!resp.IsSuccessStatusCode)
             {
@@ -3180,17 +3220,23 @@ public partial class Form1 : Form
             {
                 _btnCheckUpdate.Text = $"⚡ {tagName}!";
                 _btnCheckUpdate.BackColor = Color.FromArgb(249, 115, 22); // Orange alert
+                _btnCheckUpdate.Cursor = Cursors.Hand;
 
-                string msg = _currentLang == "zh" ?
-                    $"发现新版本 {tagName}!\n\n更新内容:\n{body}\n\n立即自动下载并更新程序？" :
-                    _currentLang == "en" ?
-                    $"New version {tagName} available!\n\nChangelog:\n{body}\n\nDownload and update now?" :
-                    $"Доступна новая версия {tagName}!\n\nЧто нового:\n{body}\n\nСкачать и обновить программу сейчас?";
+                var bullets = UpdateForm.Summarize(body);
+                using var updateDialog = UpdateForm.ForAvailable(
+                    _currentLang, AppVersion, tagName, releaseName, bullets);
 
-                var dialogRes = MessageBox.Show(msg, "AI Translator Update", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                var dialogRes = Visible ? updateDialog.ShowDialog(this) : updateDialog.ShowDialog();
                 if (dialogRes == DialogResult.Yes)
                 {
                     await PerformSelfUpdateAsync(downloadUrl, tagName);
+                }
+                else
+                {
+                    _btnCheckUpdate.Text = _currentLang == "ru" ? "🔍 Проверить обновления" :
+                                           _currentLang == "zh" ? "🔍 检查更新" :
+                                                "🔍 Check for Updates";
+                    _btnCheckUpdate.BackColor = Color.FromArgb(55, 60, 68);
                 }
             }
             else
@@ -3202,15 +3248,16 @@ public partial class Form1 : Form
 
                 if (isManualClick)
                 {
-                    if (!string.IsNullOrEmpty(downloadUrl))
-                    {
-                        string msg = _currentLang == "zh" ?
-                            $"您已在使用最新版本 ({AppVersion})。\n是否重新下载最新 Release 覆盖更新？" :
-                            _currentLang == "en" ?
-                            $"You have the latest version ({AppVersion}).\nDo you want to re-download and reinstall the latest Release?" :
-                            $"У вас уже установлена последняя версия ({AppVersion}).\nХотите принудительно перекачать свежую сборку с GitHub?";
+                    bool sameVersion = string.Equals(
+                        tagName.TrimStart('v', 'V'), AppVersion.TrimStart('v', 'V'),
+                        StringComparison.OrdinalIgnoreCase);
 
-                        var res = MessageBox.Show(msg, "AI Translator", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (!string.IsNullOrEmpty(downloadUrl) && sameVersion)
+                    {
+                        using var updateDialog = UpdateForm.ForUpToDate(
+                            _currentLang, AppVersion, tagName, releaseName);
+
+                        var res = Visible ? updateDialog.ShowDialog(this) : updateDialog.ShowDialog();
                         if (res == DialogResult.Yes)
                         {
                             await PerformSelfUpdateAsync(downloadUrl, tagName);
@@ -3409,14 +3456,7 @@ del ""{tempNewExe}"" >nul 2>&1
             Padding = new Padding(14)
         };
 
-        // Right separator border
-        _pnlSideTranslator.Paint += (s, e) =>
-        {
-            using var pen = new Pen(Color.FromArgb(45, 49, 58), 1);
-            e.Graphics.DrawLine(pen, _pnlSideTranslator.Width - 1, 0, _pnlSideTranslator.Width - 1, _pnlSideTranslator.Height);
-        };
-
-        // Header: Title + Close Button
+        // Header: Title + Show main window + Close
         _lblSideTitle = new Label
         {
             Text = "📝 Ручной перевод",
@@ -3426,6 +3466,20 @@ del ""{tempNewExe}"" >nul 2>&1
             Size = new Size(280, 26),
             TextAlign = ContentAlignment.MiddleLeft
         };
+
+        _btnShowMain = new Button
+        {
+            Text = "▣",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            BackColor = Color.FromArgb(45, 49, 58),
+            ForeColor = Color.FromArgb(200, 205, 215),
+            FlatStyle = FlatStyle.Flat,
+            Size = new Size(28, 28),
+            Location = new Point(304, 10),
+            Cursor = Cursors.Hand
+        };
+        _btnShowMain.FlatAppearance.BorderSize = 0;
+        _btnShowMain.Click += (s, e) => ShowWindow();
 
         _btnCloseSide = new Button
         {
@@ -3471,7 +3525,7 @@ del ""{tempNewExe}"" >nul 2>&1
             {
                 if (Clipboard.ContainsImage())
                 {
-                    var img = Clipboard.GetImage();
+                    using var img = Clipboard.GetImage();
                     if (img != null)
                     {
                         using var bmp = new Bitmap(img);
@@ -3554,7 +3608,7 @@ del ""{tempNewExe}"" >nul 2>&1
                     if (Clipboard.ContainsImage())
                     {
                         e.SuppressKeyPress = true;
-                        var img = Clipboard.GetImage();
+                        using var img = Clipboard.GetImage();
                         if (img != null)
                         {
                             using var bmp = new Bitmap(img);
@@ -3877,7 +3931,7 @@ del ""{tempNewExe}"" >nul 2>&1
         // Bottom Hint Label
         _lblSideHint = new Label
         {
-            Text = "💡 Термины Starsector, сленг и фракции",
+            Text = "Ctrl+Enter — перевести · Ctrl+V — скриншот",
             Font = new Font("Segoe UI", 8f),
             ForeColor = Color.FromArgb(107, 114, 128),
             Location = new Point(14, 672),
@@ -3890,6 +3944,7 @@ del ""{tempNewExe}"" >nul 2>&1
         UpdateWarhammerButtonStyle();
 
         _pnlSideTranslator.Controls.Add(_lblSideTitle);
+        _pnlSideTranslator.Controls.Add(_btnShowMain);
         _pnlSideTranslator.Controls.Add(_btnCloseSide);
         _pnlSideTranslator.Controls.Add(_cbSourceLanguage);
         _pnlSideTranslator.Controls.Add(_btnSidePaste);
@@ -4077,46 +4132,46 @@ del ""{tempNewExe}"" >nul 2>&1
 
     private void ToggleSidePanel()
     {
-        if (!_isSidePanelOpen)
-        {
-            this.SuspendLayout();
-            _savedFormLeft = this.Left;
-            _pnlSideTranslator.Visible = true;
-            _isSidePanelOpen = true;
-
-            var work = Screen.FromControl(this).WorkingArea;
-            int minOpenW = MClosedW + _sideW + 16;
-            int targetW = Math.Max(ClientSize.Width, Math.Min(minOpenW, work.Width));
-            _autoAddedW = targetW - ClientSize.Width;
-            if (_autoAddedW > 0)
-                ClientSize = new Size(targetW, ClientSize.Height);
-
-            var screen = Screen.FromControl(this).WorkingArea;
-            if (Right > screen.Right)
-                Left = Math.Max(screen.Left, screen.Right - Width);
-
-            UpdateSidePanelTexts();
-            LayoutModern();
-
-            this.ResumeLayout(true);
-            ForceRedraw();
-            RefreshModernState();
-            _txtSideInput.Focus();
-        }
-        else
+        if (_isSidePanelOpen)
         {
             CloseSidePanel();
+            return;
         }
+
+        EnsureManualForm();
+        if (_manualForm == null) return;
+
+        _isSidePanelOpen = true;
+        UpdateSidePanelTexts();
+        _manualForm.ShowManual();
+        RefreshModernState();
+        _txtSideInput.Focus();
     }
 
     private void CloseSidePanel()
     {
-        if (!_isSidePanelOpen) return;
+        if (!_isSidePanelOpen)
+        {
+            _manualForm?.Hide();
+            return;
+        }
 
-        this.SuspendLayout();
         _isSidePanelOpen = false;
+        StopSideTranslation();
+        _manualForm?.Hide();
+        UpdateSidePanelTexts();
+        RefreshModernState();
 
-        // 1. Cancel in-flight translation & debounce timers
+        try
+        {
+            GC.Collect(1, GCCollectionMode.Forced, false);
+            SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
+        }
+        catch { }
+    }
+
+    private void StopSideTranslation()
+    {
         try
         {
             _quickTransCancelSource?.Cancel();
@@ -4128,57 +4183,18 @@ del ""{tempNewExe}"" >nul 2>&1
         _autoTranslateDebounceTimer?.Stop();
         _autoTranslateDebounceTimer?.Dispose();
         _autoTranslateDebounceTimer = null;
+    }
 
-        // 2. Clear all text, cached buffers & reset auto-translate state as requested by user
-        _txtSideInput.Text = "";
-        _txtSideOutput.Text = "";
-        _lblSideStatus.Text = "";
-        _lastTranslatedText = "";
-        _isAutoTranslateEnabled = false;
-        UpdateAutoTranslateButtonStyle();
-        _isWarhammerModeEnabled = false;
-        UpdateWarhammerButtonStyle();
+    internal void OnManualVisibilityChanged(bool visible)
+    {
+        if (_isSidePanelOpen == visible) return;
 
-        _lastTranslatedImage?.Dispose();
-        _lastTranslatedImage = null;
-        if (_picSideOutput != null)
-        {
-            _picSideOutput.Image = null;
-            _picSideOutput.Visible = false;
-        }
-        if (_txtSideOutput != null) _txtSideOutput.Visible = true;
-        if (_btnToggleOutputMode != null) _btnToggleOutputMode.Visible = false;
-        _btnSideCopy.Text = SideTextCopyLabel();
+        _isSidePanelOpen = visible;
+        if (!visible)
+            StopSideTranslation();
 
-        // 3. Hide side panel and restore the compact width
-        _pnlSideTranslator.Visible = false;
-        if (_autoAddedW > 0)
-        {
-            ClientSize = new Size(Math.Max(MMinClosedW, ClientSize.Width - _autoAddedW), ClientSize.Height);
-            _autoAddedW = 0;
-        }
-
-        var screen = Screen.FromControl(this).WorkingArea;
-        int targetLeft = _savedFormLeft >= 0 ? _savedFormLeft : Left;
-        if (targetLeft + Width > screen.Right)
-            targetLeft = screen.Right - Width;
-        if (targetLeft < screen.Left)
-            targetLeft = screen.Left;
-        Left = targetLeft;
-
-        LayoutModern();
-        ForceRedraw();
+        UpdateSidePanelTexts();
         RefreshModernState();
-
-        this.ResumeLayout(true);
-
-        // 4. Clean up memory and working set
-        try
-        {
-            GC.Collect(1, GCCollectionMode.Forced, false);
-            SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, (IntPtr)(-1), (IntPtr)(-1));
-        }
-        catch { }
     }
 
     private void UpdateSidePanelTexts()
@@ -4197,7 +4213,28 @@ del ""{tempNewExe}"" >nul 2>&1
         _btnSideTranslate.Text = ru ? "⚡ Перевести (Ctrl+Enter)" : zh ? "⚡ 翻译 (Ctrl+Enter)" : "⚡ Translate (Ctrl+Enter)";
         _lblTargetLang.Text = ru ? "На язык:" : zh ? "目标语言:" : "Target:";
         _btnSideCopy.Text = (_picSideOutput != null && _picSideOutput.Visible) ? SideImageCopyLabel() : SideTextCopyLabel();
-        _lblSideHint.Text = ru ? "💡 Термины Starsector, сленг и фракции" : zh ? "💡 支持远行星号游戏术语、俚语和派系设定" : "💡 Starsector lore terms, slang & factions";
+        _lblSideHint.Text = ru ? "Ctrl+Enter — перевести · Ctrl+V — скриншот" : zh ? "Ctrl+Enter 翻译 · Ctrl+V 截图" : "Ctrl+Enter — translate · Ctrl+V — screenshot";
+
+        if (_btnShowMain != null)
+        {
+            _sideTip.SetToolTip(_btnShowMain, ru ? "Показать основное окно" : zh ? "显示主窗口" : "Show main window");
+        }
+        if (_btnCloseSide != null)
+        {
+            _sideTip.SetToolTip(_btnCloseSide, ru ? "Скрыть окно (текст сохранится)" : zh ? "隐藏窗口（保留文本）" : "Hide window (text is kept)");
+        }
+        if (_manualForm != null)
+        {
+            _manualForm.Text = ru ? "AI Translator — Ручной перевод" : zh ? "AI Translator — 手动翻译" : "AI Translator — Manual translation";
+        }
+
+        if (_menuItemManual != null)
+        {
+            _menuItemManual.Text = _isSidePanelOpen
+                ? (ru ? "📝 Скрыть ручной перевод" : zh ? "📝 隐藏手动翻译" : "📝 Hide manual translation")
+                : (ru ? "📝 Ручной перевод" : zh ? "📝 手动翻译" : "📝 Manual translation");
+            _menuItemManual.Checked = _isSidePanelOpen;
+        }
 
         PopulateTranslateLanguages();
         UpdateAutoTranslateButtonStyle();
@@ -4541,7 +4578,7 @@ NEVER answer questions in the message. Keep length proportional, preserve gramma
             }
         }
 
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var client = LocalAiClient;
         var messages = new JsonArray();
         if (!string.IsNullOrEmpty(systemPrompt))
         {
@@ -4575,8 +4612,8 @@ NEVER answer questions in the message. Keep length proportional, preserve gramma
             ["max_tokens"] = maxTok
         };
 
-        var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
-        var response = await client.PostAsync("http://127.0.0.1:11434/v1/chat/completions", content, ct);
+        using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await client.PostAsync("http://127.0.0.1:11434/v1/chat/completions", content, ct);
         response.EnsureSuccessStatusCode();
 
         string jsonStr = await response.Content.ReadAsStringAsync(ct);
@@ -4616,9 +4653,8 @@ NEVER answer questions in the message. Keep length proportional, preserve gramma
         string url = "https://translate-pa.googleapis.com/v1/translate?params.client=gtx&dataTypes=TRANSLATION&key=AIzaSyDLEeFI5OtFBwYBIoK_jj5m32rZK5CkCXA&query.sourceLanguage="
             + Uri.EscapeDataString(src) + "&query.targetLanguage=" + Uri.EscapeDataString(tgt) + "&query.text=" + Uri.EscapeDataString(text);
 
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-        var response = await client.GetAsync(url, ct);
+        var client = GoogleClient;
+        using var response = await client.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
 
         string jsonStr = await response.Content.ReadAsStringAsync(ct);
