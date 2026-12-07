@@ -29,6 +29,12 @@
 
 ---
 
+## 🆕 What's new in v1.3.1
+
+- 📥 **Visible update downloads** — a dedicated window shows the percentage, size, speed and estimated time, with a Cancel button.
+- 🔁 **Dropped connections recover** — a stalled download is retried automatically instead of hanging silently forever.
+- 🔔 **No more dead buttons** — while an update downloads, the footer shows live progress, and Check for updates reopens the download window instead of doing nothing.
+
 ## 🆕 What's new in v1.3.0
 
 - 🪟 **Manual translation is now a separate window** — resizable from every edge and corner, remembers its position and size, and no longer stretches the main window.
