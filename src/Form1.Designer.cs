@@ -14,6 +14,7 @@ partial class Form1
         {
             _iconIdle?.Dispose();
             _iconActive?.Dispose();
+            _sideTip?.Dispose();
         }
         base.Dispose(disposing);
     }
