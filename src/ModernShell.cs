@@ -1526,6 +1526,40 @@ public partial class Form1
         LayoutModern();
     }
 
+    private void BeginModernAppUpdate()
+    {
+        if (!_modernReady || _mBtnUpdates.IsDisposed) return;
+
+        _mBtnUpdates.Text = "⏳ 0%";
+        _mBtnUpdates.ForeColor = Pal.Warning;
+        _mBtnUpdates.HoverForeColor = Pal.Warning;
+        FitMPill(_mBtnUpdates, 30);
+        LayoutModern();
+    }
+
+    private void SetModernAppUpdateProgress(int percent)
+    {
+        if (!_modernReady || _mBtnUpdates.IsDisposed) return;
+
+        string text = $"⏳ {Math.Clamp(percent, 0, 100)}%";
+        if (_mBtnUpdates.Text == text) return;
+
+        _mBtnUpdates.Text = text;
+        FitMPill(_mBtnUpdates, 30);
+        LayoutModern();
+    }
+
+    private void EndModernAppUpdate()
+    {
+        if (!_modernReady || _mBtnUpdates.IsDisposed) return;
+
+        _mBtnUpdates.Text = T("Проверить обновления", "Check for updates", "检查更新");
+        _mBtnUpdates.ForeColor = Pal.Accent;
+        _mBtnUpdates.HoverForeColor = Pal.Text;
+        FitMPill(_mBtnUpdates, 30);
+        LayoutModern();
+    }
+
     private void ToastM(string message)
     {
         if (InvokeRequired) { BeginInvoke(new Action(() => ToastM(message))); return; }
