@@ -30,7 +30,7 @@ public partial class Form1 : Form
 
     private const string ModelFilename = SmartModelFilename;
     private const long ExpectedModelBytes = SmartModelBytes;
-    public const string AppVersion = "v1.3.0";
+    public const string AppVersion = "v1.3.1";
     public const string GitHubRepo = "keltuze/AI-Translator";
 
     private readonly string _baseDir;
@@ -61,6 +61,7 @@ public partial class Form1 : Form
     private ProgressBar _pbAppUpdate = null!;
     private CancellationTokenSource? _updateCts = null;
     private bool _isUpdatingApp = false;
+    private UpdateProgressForm? _updateProgressForm = null;
 
     // UI Controls
     private Label _lblHeaderStatus = null!;
@@ -3165,7 +3166,20 @@ public partial class Form1 : Form
 
     private async void CheckForUpdates(bool isManualClick = true)
     {
-        if (_isUpdatingApp) return;
+        if (_isUpdatingApp)
+        {
+            if (_updateProgressForm is { IsDisposed: false } progress)
+            {
+                progress.Show();
+                progress.BringToFront();
+                progress.Activate();
+            }
+            else if (isManualClick)
+            {
+                ShowNotification(_currentLang == "zh" ? "更新正在下载，请稍候…" : _currentLang == "en" ? "The update is already downloading, please wait…" : "Обновление уже скачивается, подождите…");
+            }
+            return;
+        }
 
         try
         {
@@ -3288,7 +3302,16 @@ public partial class Form1 : Form
 
     private async Task PerformSelfUpdateAsync(string downloadUrl, string newVersion)
     {
-        if (_isUpdatingApp) return;
+        if (_isUpdatingApp)
+        {
+            if (_updateProgressForm is { IsDisposed: false } existing)
+            {
+                existing.Show();
+                existing.BringToFront();
+                existing.Activate();
+            }
+            return;
+        }
 
         string exePath = Environment.ProcessPath ?? Path.Combine(_baseDir, "AI_Translator.exe");
         string tempNewExe = Path.Combine(Path.GetTempPath(), $"AI_Translator_update_{Guid.NewGuid():N}.exe");
@@ -3296,9 +3319,21 @@ public partial class Form1 : Form
 
         _isUpdatingApp = true;
         _updateCts = new CancellationTokenSource();
+        var token = _updateCts.Token;
+
+        var progress = new UpdateProgressForm(_currentLang, newVersion);
+        _updateProgressForm = progress;
+        progress.CancelRequested += () =>
+        {
+            try { _updateCts?.Cancel(); } catch { }
+        };
 
         try
         {
+            progress.Show();
+            progress.BringToFront();
+            BeginModernAppUpdate();
+
             _btnCheckUpdate.Cursor = Cursors.WaitCursor;
             _btnCheckUpdate.BackColor = Color.FromArgb(37, 99, 235); // Vivid Blue Accent
             _btnCheckUpdate.ForeColor = Color.White;
@@ -3308,53 +3343,28 @@ public partial class Form1 : Form
 
             _notificationTimer.Stop();
             _lblNotification.Text = _currentLang == "zh" ? "正在连接 GitHub..." : _currentLang == "en" ? "Connecting to GitHub..." : "Подключение к GitHub...";
+            progress.SetConnecting();
 
-            using var client = new HttpClient();
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("AI-Translator-App");
-            using var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, _updateCts.Token);
-            resp.EnsureSuccessStatusCode();
-
-            long totalBytes = resp.Content.Headers.ContentLength ?? -1L;
-            double totalMb = totalBytes > 0 ? totalBytes / (1024.0 * 1024.0) : 0;
-
-            using (var contentStream = await resp.Content.ReadAsStreamAsync(_updateCts.Token))
-            using (var fs = new FileStream(tempNewExe, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+            const int maxAttempts = 2;
+            for (int attempt = 1; ; attempt++)
             {
-                byte[] buffer = new byte[81920];
-                long totalRead = 0;
-                int bytesRead;
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                long lastUpdateTick = 0;
-
-                while ((bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length, _updateCts.Token)) > 0)
+                try
                 {
-                    await fs.WriteAsync(buffer.AsMemory(0, bytesRead), _updateCts.Token);
-                    totalRead += bytesRead;
+                    await DownloadUpdateFileAsync(downloadUrl, tempNewExe, progress, newVersion, token);
+                    break;
+                }
+                catch (Exception ex) when (attempt < maxAttempts && !token.IsCancellationRequested &&
+                                           (ex is IOException || ex is HttpRequestException || ex is TimeoutException))
+                {
+                    Program.Log($"Update download attempt {attempt} failed: {ex.Message}");
+                    try { if (File.Exists(tempNewExe)) File.Delete(tempNewExe); } catch { }
 
-                    if (sw.ElapsedMilliseconds - lastUpdateTick > 100 || (totalBytes > 0 && totalRead == totalBytes))
-                    {
-                        lastUpdateTick = sw.ElapsedMilliseconds;
-                        double downloadedMb = totalRead / (1024.0 * 1024.0);
-                        double elapsedSec = sw.Elapsed.TotalSeconds;
-                        double speedMb = elapsedSec > 0.1 ? (downloadedMb / elapsedSec) : 0;
-
-                        if (totalBytes > 0)
-                        {
-                            int pct = (int)Math.Clamp((totalRead * 100) / totalBytes, 0, 100);
-                            _pbAppUpdate.Value = pct;
-                            _btnCheckUpdate.Text = $"⏳ {pct}% ({downloadedMb:F0}/{totalMb:F0} МБ)";
-                            _lblNotification.Text = _currentLang == "zh" ?
-                                $"正在下载更新: {pct}% ({downloadedMb:F1}/{totalMb:F1} MB) — {speedMb:F1} MB/s" :
-                                _currentLang == "en" ?
-                                $"Downloading update: {pct}% ({downloadedMb:F1}/{totalMb:F1} MB) — {speedMb:F1} MB/s" :
-                                $"Скачивание обновления {newVersion}: {pct}% ({downloadedMb:F1}/{totalMb:F1} МБ) — {speedMb:F1} МБ/с";
-                        }
-                        else
-                        {
-                            _btnCheckUpdate.Text = $"⏳ {downloadedMb:F1} МБ";
-                            _lblNotification.Text = $"Скачивание: {downloadedMb:F1} МБ — {speedMb:F1} МБ/с";
-                        }
-                    }
+                    progress.SetConnecting(_currentLang == "zh"
+                        ? "连接中断，正在重试…"
+                        : _currentLang == "en"
+                            ? "Connection lost, retrying…"
+                            : "Соединение прервалось, повторяем…");
+                    await Task.Delay(1200, token);
                 }
             }
 
@@ -3364,9 +3374,14 @@ public partial class Form1 : Form
             }
 
             _pbAppUpdate.Value = 100;
+            SetModernAppUpdateProgress(100);
             _btnCheckUpdate.BackColor = Color.FromArgb(22, 163, 74); // Success green
             _btnCheckUpdate.Text = "✅ Перезапуск...";
             _lblNotification.Text = _currentLang == "zh" ? "更新下载完成，正在重启..." : _currentLang == "en" ? "Update ready, restarting..." : "Обновление скачано! Перезапуск программы...";
+            progress.MarkInstalling();
+
+            // Let the user see that the download really finished before the window closes.
+            await Task.Delay(700, token);
 
             // Write batch updater
             int pid = Process.GetCurrentProcess().Id;
@@ -3397,30 +3412,109 @@ del ""{tempNewExe}"" >nul 2>&1
         {
             try { if (File.Exists(tempNewExe)) File.Delete(tempNewExe); } catch { }
             _pbAppUpdate.Visible = false;
-            _btnCheckUpdate.Text = _currentLang == "ru" ? "🔍 Проверить обновления" :
-                                   _currentLang == "zh" ? "🔍 检查更新" :
-                                        "🔍 Check for Updates";
-            _btnCheckUpdate.BackColor = Color.FromArgb(55, 60, 68);
-            _btnCheckUpdate.Cursor = Cursors.Hand;
-            ShowNotification("Скачивание обновления отменено.");
+            ResetUpdateButton();
+            progress.FinishAndClose();
+            ShowNotification(_currentLang == "zh" ? "更新下载已取消。" : _currentLang == "en" ? "Update download cancelled." : "Скачивание обновления отменено.");
         }
         catch (Exception ex)
         {
             try { if (File.Exists(tempNewExe)) File.Delete(tempNewExe); } catch { }
             _pbAppUpdate.Visible = false;
-            _btnCheckUpdate.Text = _currentLang == "ru" ? "🔍 Проверить обновления" :
-                                   _currentLang == "zh" ? "🔍 检查更新" :
-                                        "🔍 Check for Updates";
-            _btnCheckUpdate.BackColor = Color.FromArgb(55, 60, 68);
-            _btnCheckUpdate.Cursor = Cursors.Hand;
-            MessageBox.Show("Ошибка обновления: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            ResetUpdateButton();
+            progress.FinishAndClose();
+            MessageBox.Show(
+                (_currentLang == "zh" ? "更新出错: " : _currentLang == "en" ? "Update failed: " : "Ошибка обновления: ") + ex.Message,
+                _currentLang == "zh" ? "错误" : _currentLang == "en" ? "Error" : "Ошибка",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
             _isUpdatingApp = false;
             _updateCts?.Dispose();
             _updateCts = null;
+            EndModernAppUpdate();
+            _pbAppUpdate.Visible = false;
+            if (!progress.IsDisposed) progress.FinishAndClose();
+            if (ReferenceEquals(_updateProgressForm, progress)) _updateProgressForm = null;
         }
+    }
+
+    private async Task DownloadUpdateFileAsync(
+        string downloadUrl, string targetPath, UpdateProgressForm progress, string newVersion, CancellationToken token)
+    {
+        using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("AI-Translator-App");
+        using var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, token);
+        resp.EnsureSuccessStatusCode();
+
+        long totalBytes = resp.Content.Headers.ContentLength ?? -1L;
+        using var contentStream = await resp.Content.ReadAsStreamAsync(token);
+        using var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+
+        byte[] buffer = new byte[81920];
+        long totalRead = 0;
+        var sw = Stopwatch.StartNew();
+        long lastUpdateTick = 0;
+
+        // A stalled CDN connection would otherwise hang the whole update forever.
+        using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+
+        while (true)
+        {
+            stallCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+            int bytesRead;
+            try
+            {
+                bytesRead = await contentStream.ReadAsync(buffer, 0, buffer.Length, stallCts.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new TimeoutException("GitHub не передаёт данные более 30 секунд.");
+            }
+
+            if (bytesRead <= 0) break;
+
+            await fs.WriteAsync(buffer.AsMemory(0, bytesRead), token);
+            totalRead += bytesRead;
+
+            if (sw.ElapsedMilliseconds - lastUpdateTick > 120 || (totalBytes > 0 && totalRead == totalBytes))
+            {
+                lastUpdateTick = sw.ElapsedMilliseconds;
+                double downloadedMb = totalRead / (1024.0 * 1024.0);
+                double elapsedSec = sw.Elapsed.TotalSeconds;
+                double speedMb = elapsedSec > 0.1 ? (downloadedMb / elapsedSec) : 0;
+
+                progress.SetProgress(totalRead, totalBytes, speedMb);
+
+                if (totalBytes > 0)
+                {
+                    int pct = (int)Math.Clamp((totalRead * 100) / totalBytes, 0, 100);
+                    _pbAppUpdate.Value = pct;
+                    SetModernAppUpdateProgress(pct);
+                    _btnCheckUpdate.Text = $"⏳ {pct}%";
+                    _lblNotification.Text = _currentLang == "zh" ?
+                        $"正在下载更新: {pct}% ({downloadedMb:F1}/{totalBytes / (1024.0 * 1024.0):F1} MB) — {speedMb:F1} MB/s" :
+                        _currentLang == "en" ?
+                        $"Downloading update: {pct}% ({downloadedMb:F1}/{totalBytes / (1024.0 * 1024.0):F1} MB) — {speedMb:F1} MB/s" :
+                        $"Скачивание обновления {newVersion}: {pct}% ({downloadedMb:F1}/{totalBytes / (1024.0 * 1024.0):F1} МБ) — {speedMb:F1} МБ/с";
+                }
+                else
+                {
+                    _btnCheckUpdate.Text = $"⏳ {downloadedMb:F1} МБ";
+                    _lblNotification.Text = $"Скачивание: {downloadedMb:F1} МБ — {speedMb:F1} МБ/с";
+                }
+            }
+        }
+    }
+
+    private void ResetUpdateButton()
+    {
+        _btnCheckUpdate.Text = _currentLang == "ru" ? "🔍 Проверить обновления" :
+                               _currentLang == "zh" ? "🔍 检查更新" :
+                                    "🔍 Check for Updates";
+        _btnCheckUpdate.BackColor = Color.FromArgb(55, 60, 68);
+        _btnCheckUpdate.Cursor = Cursors.Hand;
     }
 
     private static bool IsVersionNewer(string remoteTag, string localTag)
