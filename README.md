@@ -29,6 +29,18 @@
 
 ---
 
+## 🆕 What's new in v1.3.0
+
+- 🪟 **Manual translation is now a separate window** — resizable from every edge and corner, remembers its position and size, and no longer stretches the main window.
+- 🧲 **Independent windows** — the main window's ✕ hides only itself to the tray while manual translation stays open; a full exit closes both. The ▣ button restores the main window, and the tray menu has a new Manual Translation item.
+- 📌 **10 px snapping** — the two windows snap to each other's edges.
+- ✨ **Clearer update prompt** — Check for updates now shows a short changelog digest with Update / Later buttons in the same window.
+- 🧹 **Stability pass** — the footer no longer breaks at narrow widths, and resource leaks in clipboard images, HTTP requests, OCR bitmaps and notification timers are fixed.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/keltuze/AI-Translator/main/docs/manual.png" alt="Manual translation window" width="380"/>
+</p>
+
 ## 🆕 What's new in v1.2.4
 
 - 🙈 **The 文A toggle now hides every translation** — turning chat auto-translate off removes translation blocks from the chat, including the ones under your own sent messages.
@@ -73,7 +85,7 @@
 
 ## ⚡ Highlights
 
-- 📝 **Quick Translate Flyout Panel**: Convenient slide-out sidebar for on-the-fly text translation, auto-language detection, one-click copy, and automatic debounced auto-translate.
+- 🪟 **Detached Manual Translation Window**: A separate, freely resizable window for text and screenshots, with auto language detection, one-click copy, and remembered size and position.
 - 🎮 **Two-Way Live Translation**: Incoming chat messages are translated in-place; messages you send are automatically translated to the target channel language upon pressing Enter.
 - 🧠 **Smart Local AI (Qwen 2.5 7B Instruct)**: High-speed GPU-accelerated local neural translation with gaming slang, gamer vocabulary, idiom adaptation, and tag protection.
 - ⚡ **Google Translate Mode**: Lightweight zero-VRAM mode requiring no local server or model download.
