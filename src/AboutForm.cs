@@ -43,6 +43,7 @@ public sealed class AboutForm : Form
     private readonly string _version;
     private readonly string _repo;
     private readonly ToolTip _tips = new();
+    private Image? _appIcon;
 
     private TableLayoutPanel _content = null!;
     private int _row;
@@ -106,7 +107,10 @@ public sealed class AboutForm : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             _tips.Dispose();
+            _appIcon?.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -222,6 +226,7 @@ public sealed class AboutForm : Form
         };
 
         Image? image = LoadAppIcon();
+        _appIcon = image;
         if (image != null)
         {
             hero.Controls.Add(new PictureBox
