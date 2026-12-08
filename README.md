@@ -31,9 +31,8 @@
 
 ## 🆕 What's new in v1.3.2
 
-- 🔤 **The 文A button is back** — fixed the broken send-arrow icon that crashed the Translate buttons and made the chat input patch apply to every matching Discord module after a Discord update.
-- 🛡️ **Vencord no longer nags to update itself** — the bundled build keeps its own updater disabled, so a stock Vencord update cannot silently replace the translator and remove the plugin.
-- 💾 **Nothing is reset** — models, AI settings, Discord profiles and the Vencord settings stay untouched on upgrade.
+- ⬆️ **Bundled Vencord updated** — the built-in Vencord was raised to the current build.
+- 🔧 **Translator patched for the new Discord version** — the chat integration keeps working after Discord's update.
 
 ## 🆕 What's new in v1.3.1
 
