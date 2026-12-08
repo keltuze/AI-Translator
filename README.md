@@ -31,7 +31,7 @@
 
 ## 🆕 What's new in v1.3.2
 
-- ⬆️ **Bundled Vencord updated** — the built-in Vencord was raised to the current build.
+- ⬆️ **Bundled Vencord version raised** — the built-in Vencord was updated to the current build.
 - 🔧 **Translator patched for the new Discord version** — the chat integration keeps working after Discord's update.
 
 ## 🆕 What's new in v1.3.1
